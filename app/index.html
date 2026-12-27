@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
@@ -100,6 +100,7 @@ select{padding:6px 8px;min-height:32px}
 }
 @media (prefers-reduced-motion:reduce){ *{transition:none!important} }
 </style>
+<link rel="stylesheet" href="practice.css">
 </head>
 <body>
 <header>
@@ -108,7 +109,29 @@ select{padding:6px 8px;min-height:32px}
   <button id="installBtn" hidden title="Add Songline to your home screen">Install</button>
   <button id="libBtn" title="Songs">Songs</button>
 </header>
+<nav>
+  <select id="mode" aria-label="Practice mode"><option>Sing &amp; Play</option><option>Singing</option><option>Guitar</option><option>Free Practice</option></select>
+  <select id="exercise" aria-label="Vocal Exercises"><option value="">Vocal Exercises</option><option>Sa Re Ga Ma</option><option>Western scale</option><option>Sustain</option><option>Intervals</option><option>Warm-up</option><option>Free singing</option><option>Reference melody</option></select>
+  <button id="options">Layers</button>
+</nav>
+<dialog id="layers">
+  <form method="dialog"><button>Done</button></form>
+  <h2>Practice layers</h2>
+  <div id="switches"></div>
+  <label>Vocal octave <select id="octave"><option value="-12">−1</option><option selected>0</option><option value="12">+1</option></select></label>
+  <label>Strum <select id="pattern"><option>↓·↓↑·↑↓↑</option><option>↓·</option><option>↓↑</option></select></label>
+</dialog>
 <div id="stage">
+  <video id="cameraView" muted autoplay playsinline hidden></video>
+  <div id="videoHost"></div>
+  <p id="emptyChords" hidden>No chords in this track. Open Songs to load a sheet.</p>
+  <section id="guitar">
+    <div id="cards"></div>
+    <div class="tools"><label>Capo <select id="capo"></select></label><button id="suggest"></button><button id="position"></button></div>
+    <div id="progression"></div>
+  </section>
+  <div id="strum"></div>
+  <div id="chart" hidden></div>
   <canvas id="score" aria-label="Scrolling melody with lyrics"></canvas>
   <div id="tuner" aria-live="off"></div>
   <div id="drop" hidden>Drop a song file to load it</div>
@@ -132,10 +155,26 @@ select{padding:6px 8px;min-height:32px}
   </div>
   <div id="library" hidden>
     <h2>Songs</h2>
-    <p>Songs from the server you opened Songline from are listed here; tap one to keep it on this device for offline use. You can also load a song file (.json) directly. Songs are stored only in this browser.</p>
+    <p>Files stay in this browser. MIDI uses the top note of the first pitched track. Import Songline JSON, MIDI, MP3, WAV, ChordPro or text.</p>
+    <div id="imports">
+      <label>Audio &amp; sheet BPM <input id="importTempo" type="number" min="30" max="300" value="90"></label>
+      <select id="extract" aria-label="Audio analysis"><option value="chords">Extract chords</option><option value="melody">Extract reference melody</option><option value="both">Extract both</option></select>
+      <p>Major and minor chord estimates. Melody works best with a solo voice or instrument. Recordings retain their original key.</p>
+      <button onclick="document.getElementById('fileIn').click()">Load song file…</button>
+      <input type="file" id="fileIn" accept=".json,.mp3,.wav,.mid,.midi,.cho,.chopro,.chordpro,.pro,.txt,.tab">
+      <details><summary>Paste chords, lyrics or tab</summary>
+        <input id="sheetTitle" placeholder="Song title" aria-label="Song title">
+        <textarea id="paste" rows="6" placeholder="[C]Sing along [G]here" aria-label="Chord sheet"></textarea>
+        <p>Each chord lasts four beats. Select a chord in the progression to jump.</p>
+        <button id="addSheet">Open sheet</button>
+      </details>
+      <details><summary>Pair YouTube with the open song</summary>
+        <input id="youtube" type="url" aria-label="YouTube URL" placeholder="YouTube URL">
+        <button id="pair">Save paired copy</button>
+        <p>Start with matching song data. Embedded playback syncs on play and seek. Use normal speed for best alignment.</p>
+      </details>
+    </div>
     <ul id="songList"></ul>
-    <label class="btn" for="fileIn">Load song file…</label>
-    <input type="file" id="fileIn" accept=".json,application/json">
     <button id="libClose">Close</button>
   </div>
 </div>
@@ -177,6 +216,10 @@ select{padding:6px 8px;min-height:32px}
     </div>
   </div>
 </footer>
+<script src="shapes.js"></script>
+<script src="practice.js"></script>
+<script src="midi.js"></script>
+<script src="imports.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

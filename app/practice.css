@@ -1,0 +1,56 @@
+body{overflow:auto}
+header,footer,nav{flex:none}
+nav,.tools,#strum{display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap}
+nav{padding:4px 8px 8px;border-bottom:1px solid var(--line)}
+#stage{display:flex;flex-direction:column;min-height:min-content}
+#score{position:relative;flex:1 0 200px;height:0;min-height:200px}
+#guitar{flex:1 0 235px;display:flex;flex-direction:column;justify-content:center}
+#cards{display:flex;justify-content:center;align-items:center;flex:1;min-height:150px;position:relative}
+#cards div{width:26%;text-align:center;opacity:.63;font-size:20px;display:grid;justify-items:center}
+#cards div:nth-child(2){width:38%;opacity:1;font-size:30px;color:var(--accent)}
+#cards svg{width:100%;height:clamp(78px,11vh,145px)}
+#cards div:nth-child(2) svg{height:clamp(110px,17vh,220px)}
+#score[hidden] ~ #tuner{top:auto;bottom:5px}
+#progression{display:flex;gap:4px;overflow:auto;position:relative;padding:6px 0;scrollbar-width:thin}
+#progression button{min-width:64px;border:none}
+.lit{background:var(--accent);color:var(--ground);border-radius:5px}
+#strum span{padding:4px;font-size:16px}
+#chart{position:relative;white-space:pre;overflow:auto;flex:1 0 135px;font:16px/1.6 monospace;padding:10px 6%}
+#chart b{color:var(--accent)}
+#chart b.lit{color:var(--ground)}
+dialog{background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:10px;width:min(410px,96%)}
+dialog form{float:right}
+#switches{display:grid;grid-template-columns:1fr 1fr;gap:16px 6px;margin:20px 0}
+input{accent-color:var(--accent)}
+#library,#report,#measure{position:fixed;z-index:4}
+#msg{position:fixed;z-index:5}
+#cameraView{position:absolute;width:100%;height:100%;object-fit:cover;opacity:.38;transform:scaleX(-1);pointer-events:none}
+#cameraView:not([hidden]) ~ *{position:relative}
+#cameraView:not([hidden]) ~ :is(#library,#report,#measure,#msg){position:fixed}
+@media(prefers-reduced-motion:no-preference){
+  #cards div{animation:advance .22s ease-out}
+  #progression{scroll-behavior:smooth}
+  @keyframes advance{from{transform:translateX(15px);opacity:.25}}
+}
+@media(max-width:600px){
+  nav,.tools,#strum,footer,.group{gap:4px}
+  button,select{font-size:13px;padding:6px}
+  footer{padding:6px;position:sticky;bottom:0;z-index:2}
+  .group{flex-wrap:wrap}
+  #more:not([hidden]){display:flex;flex-wrap:wrap;max-height:28vh;overflow:auto}
+  #strum span{font-size:13px;padding:2px}
+}
+#imports{max-width:560px;display:grid;gap:8px;margin:12px 0}
+#imports :is(input,textarea){max-width:100%;padding:8px;background:var(--panel);color:var(--ink);border:1px solid var(--line)}
+#imports textarea{width:100%;display:block}
+summary{cursor:pointer;padding:10px 0;color:var(--accent)}
+#videoHost iframe{display:block;width:min(100%,360px);height:204px;margin:auto;border:0}
+#cameraView:not([hidden]) ~ #score{opacity:.83}
+#emptyChords{text-align:center;color:var(--muted)}
+.guitarOnly #cards div:nth-child(2) svg{height:clamp(170px,35vh,360px)}
+.guitarOnly #cards div:nth-child(2){font-size:clamp(32px,5vh,52px)}
+.guitarOnly #cards svg{height:clamp(110px,22vh,230px)}
+#cards{width:min(100%,950px);margin:auto}
+#cards strong{line-height:1.15}
+#stage{min-height:180px;flex-shrink:0}
+#stage:has(#chart:not([hidden])) #chart{min-height:150px}
