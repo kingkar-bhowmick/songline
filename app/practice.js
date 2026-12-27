@@ -70,7 +70,7 @@ function practiceFrame(now) {
     const event = changes[index+offset];
     if (!event) return '<div></div>';
     const label = shapeName(event.name);
-    return `<div><strong>${esc(label)}</strong>${diagram(label)}</div>`;
+    return `<div><small>${['Previous', 'Current', 'Next'][offset+1]}</small><strong>${esc(label)}</strong>${diagram(label)}</div>`;
   }).join('') || '';
   const count = shapes[name]?.length || 0;
   $('position').disabled = count < 2;
@@ -78,10 +78,13 @@ function practiceFrame(now) {
   $('position').onclick = () => { positions.set(name, ((positions.get(name)||0)+1)%count); active = -2; };
   for (const id of ['progression','chart']) {
     const panel = $(id);
-    panel.querySelector('.lit')?.classList.remove('lit');
+    const previous = panel.querySelector('.lit');
+    previous?.classList.remove('lit');
+    previous?.removeAttribute('aria-current');
     const item = id==='chart' ? panel.querySelector('[data-index="'+index+'"]') : panel.children[index];
     if (!item) continue;
     item.classList.add('lit');
+    item.setAttribute('aria-current', 'true');
     if (id==='progression') panel.scrollLeft = item.offsetLeft - panel.clientWidth/2 + item.clientWidth/2;
     else panel.scrollTop = item.offsetTop - panel.clientHeight/3;
   }
@@ -94,7 +97,10 @@ function layoutPractice() {
   $('emptyChords').hidden = !enabled('guitar') || !!changes.length || !!S.song?.sheet;
   $('strum').hidden = !enabled('strum');
   $('score').hidden = !enabled('live') && !enabled('reference');
-  $('karaoke').hidden = !enabled('lyrics') || !S.lines.length;
+  $('karaoke').hidden = !enabled('lyrics') || !(S.lines.length || S.sheetLines?.length);
+  $('sheetGuide').hidden = !S.song?.sheet;
+  $('guideStatus').textContent = S.song?.notes.length ? 'Melody attached' : 'Chord tones · harmony practice';
+  $('attachGuide').textContent = S.song?.notes.length ? 'Replace melody' : 'Add melody';
   if (enabled('chart') && $('chart').hidden && S.song) renderSheet();
   $('chart').hidden = !enabled('chart');
   $('stage').classList.toggle('guitarOnly',$('score').hidden);
@@ -104,6 +110,7 @@ function layoutPractice() {
 }
 function preset(mode) {
   $('mode').value = mode;
+  for (const input of $('practiceModes').querySelectorAll('input')) input.checked = input.value === mode;
   const guitar = mode === 'Guitar', free = mode === 'Free Practice';
   const values = {live:!guitar,reference:!guitar,guitar:guitar || mode==='Sing & Play',
     lyrics:!guitar,chart:!!S.song?.sheet,strum:guitar,original:!free,piano:!free && !guitar,backing:!free};
@@ -125,8 +132,9 @@ function setupPractice() {
       layoutPractice();
     };
   }
+  $('cameraBtn').onclick = () => { $('show-camera').checked = !enabled('camera'); toggleCamera(); };
   $('options').onclick = () => { $('show-click').checked = S.click; $('layers').showModal(); };
-  $('mode').onchange = e => preset(e.target.value);
+  $('mode').onchange = $('practiceModes').onchange = e => preset(e.target.value);
   $('capo').onchange = rebuildPractice;
   $('pattern').onchange = layoutPractice;
   $('octave').onchange = () => { prepare(); retime(); };
@@ -174,23 +182,30 @@ function exercise(title) {
   }
 }
 
+let cameraRequest = 0;
 function stopCamera() {
+  cameraRequest++;
   const video=$('cameraView');
   video.srcObject?.getTracks().forEach(track=>track.stop());
   video.srcObject=null;
   video.hidden=true;
   $('show-camera').checked=false;
+  $('cameraBtn').setAttribute('aria-pressed','false');
+  $('stage').classList.remove('camera-on');
 }
 async function toggleCamera() {
   if (!enabled('camera')) return stopCamera();
+  const request = ++cameraRequest;
   try {
     const stream=await navigator.mediaDevices.getUserMedia({video:{width:640},audio:false});
-    if (!enabled('camera')) return stream.getTracks().forEach(track=>track.stop());
+    if (request !== cameraRequest) return stream.getTracks().forEach(track=>track.stop());
     $('cameraView').srcObject=stream;
     $('cameraView').hidden=false;
+    $('cameraBtn').setAttribute('aria-pressed','true');
+    $('stage').classList.add('camera-on');
   } catch {
+    if (request !== cameraRequest) return;
     stopCamera();
-    $('layers').close();
     toast('Camera unavailable. Check browser permissions.');
   }
 }

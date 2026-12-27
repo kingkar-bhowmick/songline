@@ -1,16 +1,18 @@
 body{overflow:auto}
-header,footer,nav{flex:none}
+header,footer,nav,#karaoke{flex:none}
 nav,.tools,#strum{display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap}
 nav{padding:4px 8px 8px;border-bottom:1px solid var(--line)}
 #stage{display:flex;flex-direction:column;min-height:min-content}
-#score{position:relative;flex:1 0 200px;height:0;min-height:200px}
+#stage .score-panel { position: relative; flex: 1 0 220px; min-height: 220px; }
+#stage .score-panel:has(#score[hidden]) { display: none; }
+#stage #score { position: absolute; width: 100%; height: 100%; }
 #guitar{flex:1 0 235px;display:flex;flex-direction:column;justify-content:center}
 #cards{display:flex;justify-content:center;align-items:center;flex:1;min-height:150px;position:relative}
 #cards div{width:26%;text-align:center;opacity:.63;font-size:20px;display:grid;justify-items:center}
 #cards div:nth-child(2){width:38%;opacity:1;font-size:30px;color:var(--accent)}
 #cards svg{width:100%;height:clamp(78px,11vh,145px)}
 #cards div:nth-child(2) svg{height:clamp(110px,17vh,220px)}
-#score[hidden] ~ #tuner{top:auto;bottom:5px}
+#stage.guitarOnly #tuner{top:auto;bottom:5px}
 #progression{display:flex;gap:4px;overflow:auto;position:relative;padding:6px 0;scrollbar-width:thin}
 #progression button{min-width:64px;border:none}
 .lit{background:var(--accent);color:var(--ground);border-radius:5px}
@@ -45,7 +47,7 @@ input{accent-color:var(--accent)}
 #imports textarea{width:100%;display:block}
 summary{cursor:pointer;padding:10px 0;color:var(--accent)}
 #videoHost iframe{display:block;width:min(100%,360px);height:204px;margin:auto;border:0}
-#cameraView:not([hidden]) ~ #score{opacity:.83}
+#cameraView:not([hidden]) ~ .score-panel{opacity:.83}
 #emptyChords{text-align:center;color:var(--muted)}
 .guitarOnly #cards div:nth-child(2) svg{height:clamp(170px,35vh,360px)}
 .guitarOnly #cards div:nth-child(2){font-size:clamp(32px,5vh,52px)}
@@ -54,3 +56,132 @@ summary{cursor:pointer;padding:10px 0;color:var(--accent)}
 #cards strong{line-height:1.15}
 #stage{min-height:180px;flex-shrink:0}
 #stage:has(#chart:not([hidden])) #chart{min-height:150px}
+
+/* Practice layout and shared control sizing */
+:root {
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --gutter: clamp(12px, 2.5vw, 32px);
+  --control-height: 44px;
+  --radius: 10px;
+}
+header, nav, #stage, #karaoke, footer {
+  width: min(100%, 1480px);
+  margin-inline: auto;
+}
+header { padding: var(--space-3) var(--gutter); gap: var(--space-3); }
+header h1 { font-size: 19px; }
+#songTitle { font-size: 14px; padding-inline-start: var(--space-3); border-inline-start: 1px solid var(--line); }
+nav { padding: 0 var(--gutter) var(--space-4); gap: var(--space-3); justify-content: space-between; }
+button, select { min-height: var(--control-height); border-radius: var(--radius); }
+#practiceModes {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  flex: 1 1 460px;
+  min-inline-size: 0;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+#practiceModes label { position: relative; }
+#practiceModes input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+#practiceModes span {
+  display: grid;
+  place-items: center;
+  min-height: var(--control-height);
+  padding: var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  text-align: center;
+  font-weight: 650;
+  cursor: pointer;
+}
+#practiceModes input:checked + span { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+#practiceModes input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
+.practice-tools { display: flex; gap: var(--space-2); }
+#stage { padding: var(--space-4) var(--gutter); gap: var(--space-3); min-height: min-content; }
+#videoHost:empty { display: none; }
+#guitar, .score-panel, #chart {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+#guitar { background: var(--panel); padding: var(--space-3); gap: var(--space-2); }
+#cards { display: grid; grid-template-columns: 1fr 1.35fr 1fr; gap: var(--space-2); align-items: stretch; }
+#cards div, #cards div:nth-child(2) {
+  align-content: center;
+  width: auto;
+  padding: var(--space-2) var(--space-1);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+#cards div:nth-child(2) { border-color: var(--accent); background: var(--ground); }
+#cards div:empty { visibility: hidden; }
+#cards small { font-size: 12px; color: var(--muted); }
+#progression button { border: 1px solid var(--line); min-width: 54px; }
+#progression button[aria-current] { border-color: var(--accent); }
+#karaoke { min-height: 0; padding: 0 var(--gutter) var(--space-4); }
+#tuner { z-index: 1; inset-inline-end: calc(var(--gutter) + var(--space-3)); }
+footer { align-items: center; padding: var(--space-3) var(--gutter); gap: var(--space-3) var(--space-6); }
+.transport { flex-wrap: wrap; }
+#more:not([hidden]) {
+  display: flex;
+  flex: 1 0 100%;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--line);
+}
+#library, #report, #measure { padding: var(--space-6) max(var(--gutter), calc((100% - 720px) / 2)); }
+#libClose { position: sticky; bottom: var(--space-2); background: var(--panel); }
+dialog { padding: var(--space-4); }
+dialog::backdrop { background: rgb(0 0 0 / .65); }
+@media (min-width: 940px) {
+  #stage:has(#guitar:not([hidden])):has(#score:not([hidden])) {
+    display: grid;
+    grid-template-columns: minmax(340px, 2fr) minmax(0, 3fr);
+    grid-template-areas: "video video" "guitar score" "strum strum" "chart chart";
+    align-content: center;
+  }
+  #videoHost { grid-area: video; }
+  #guitar { grid-area: guitar; }
+  .score-panel { grid-area: score; }
+  #strum { grid-area: strum; }
+  #chart { grid-area: chart; }
+}
+@media (max-width: 600px) {
+  #practiceModes { grid-template-columns: repeat(2, minmax(0, 1fr)); flex-basis: 100%; }
+  .practice-tools { width: 100%; }
+  .practice-tools select { flex: 1; min-width: 0; }
+  #guitar { padding: var(--space-2); }
+  #cards div:nth-child(2) svg { height: 110px; }
+  .guitarOnly #cards div:nth-child(2) svg { height: 170px; }
+  footer { position: sticky; bottom: 0; z-index: 2; }
+  footer:has(#more:not([hidden])) { position: static; }
+  .transport { width: 100%; }
+}
+
+.practice-tools { flex-wrap: wrap; }
+#sheetGuide {
+  position: absolute;
+  z-index: 1;
+  inset: auto var(--space-2) var(--space-2) auto;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  background: var(--panel);
+  border-radius: var(--radius);
+  padding-inline-start: var(--space-2);
+  font-size: 13px;
+}
+#guideDialog input { display: block; max-width: 100%; margin-block: var(--space-2); }
+#guideOffset { width: 7em; }
+#cameraView { inset: 0; opacity: .68; }
+.camera-on #guitar { background: rgb(14 26 34 / .64); }
+.camera-on #cards div:nth-child(2) { background: rgb(14 26 34 / .78); }
+#recordBtn[aria-pressed="true"] { border-color: var(--bad); color: var(--bad); }

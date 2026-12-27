@@ -1,9 +1,9 @@
 // Offline cache for the app shell + piano samples. Song files stay in IndexedDB.
-const CACHE = 'songline-v2';
+const CACHE = 'songline-v7';
 const SAMPLES = [];
 for (let o = 1; o <= 5; o++) for (const n of ['C', 'Ds', 'Fs', 'A']) SAMPLES.push(`samples/${n}${o}.mp3`);
 SAMPLES.push('samples/C6.mp3');
-const SHELL = ['./', 'index.html', 'app.js', 'practice.js', 'practice.css', 'shapes.js', 'imports.js', 'midi.js', 'demo.json', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png', 'icon-maskable-192.png', 'icon-maskable-512.png', ...SAMPLES];
+const SHELL = ['./', 'index.html', 'app.js', 'practice.js', 'practice.css', 'shapes.js', 'imports.js', 'recording.js', 'midi.js', 'demo.json', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png', 'icon-maskable-192.png', 'icon-maskable-512.png', ...SAMPLES];
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', e => {

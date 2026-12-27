@@ -109,14 +109,24 @@ select{padding:6px 8px;min-height:32px}
   <button id="installBtn" hidden title="Add Songline to your home screen">Install</button>
   <button id="libBtn" title="Songs">Songs</button>
 </header>
-<nav>
-  <select id="mode" aria-label="Practice mode"><option>Sing &amp; Play</option><option>Singing</option><option>Guitar</option><option>Free Practice</option></select>
+<nav aria-label="Practice controls">
+  <select id="mode" hidden aria-label="Practice mode"><option>Sing &amp; Play</option><option>Singing</option><option>Guitar</option><option>Free Practice</option></select>
+  <fieldset id="practiceModes" aria-label="Practice mode">
+    <label><input type="radio" name="practice-mode" value="Sing &amp; Play" checked><span>Sing &amp; Play</span></label>
+    <label><input type="radio" name="practice-mode" value="Singing"><span>Singing</span></label>
+    <label><input type="radio" name="practice-mode" value="Guitar"><span>Guitar</span></label>
+    <label><input type="radio" name="practice-mode" value="Free Practice"><span>Free Practice</span></label>
+  </fieldset>
+  <div class="practice-tools">
   <select id="exercise" aria-label="Vocal Exercises"><option value="">Vocal Exercises</option><option>Sa Re Ga Ma</option><option>Western scale</option><option>Sustain</option><option>Intervals</option><option>Warm-up</option><option>Free singing</option><option>Reference melody</option></select>
-  <button id="options">Layers</button>
+  <button id="options">Overlays</button>
+  <button id="cameraBtn" aria-pressed="false">Camera</button>
+  <button id="recordBtn" aria-pressed="false">Record</button>
+  </div>
 </nav>
-<dialog id="layers">
+<dialog id="layers" aria-labelledby="layersTitle">
   <form method="dialog"><button>Done</button></form>
-  <h2>Practice layers</h2>
+  <h2 id="layersTitle">Practice overlays</h2>
   <div id="switches"></div>
   <label>Vocal octave <select id="octave"><option value="-12">−1</option><option selected>0</option><option value="12">+1</option></select></label>
   <label>Strum <select id="pattern"><option>↓·↓↑·↑↓↑</option><option>↓·</option><option>↓↑</option></select></label>
@@ -125,14 +135,17 @@ select{padding:6px 8px;min-height:32px}
   <video id="cameraView" muted autoplay playsinline hidden></video>
   <div id="videoHost"></div>
   <p id="emptyChords" hidden>No chords in this track. Open Songs to load a sheet.</p>
-  <section id="guitar">
+  <section id="guitar" aria-label="Guitar chords">
     <div id="cards"></div>
     <div class="tools"><label>Capo <select id="capo"></select></label><button id="suggest"></button><button id="position"></button></div>
-    <div id="progression"></div>
+    <div id="progression" role="group" aria-label="Chord progression"></div>
   </section>
   <div id="strum"></div>
   <div id="chart" hidden></div>
-  <canvas id="score" aria-label="Scrolling melody with lyrics"></canvas>
+  <div class="score-panel">
+    <div id="sheetGuide" hidden><span id="guideStatus"></span> <button id="attachGuide">Add melody</button></div>
+    <canvas id="score" aria-label="Scrolling melody with lyrics"></canvas>
+  </div>
   <div id="tuner" aria-live="off"></div>
   <div id="drop" hidden>Drop a song file to load it</div>
   <div id="msg" hidden></div>
@@ -165,7 +178,7 @@ select{padding:6px 8px;min-height:32px}
       <details><summary>Paste chords, lyrics or tab</summary>
         <input id="sheetTitle" placeholder="Song title" aria-label="Song title">
         <textarea id="paste" rows="6" placeholder="[C]Sing along [G]here" aria-label="Chord sheet"></textarea>
-        <p>Each chord lasts four beats. Select a chord in the progression to jump.</p>
+        <p>Paste plain text with chords above lyrics or inline ChordPro. Each chord gets four practice beats at the chosen BPM.</p>
         <button id="addSheet">Open sheet</button>
       </details>
       <details><summary>Pair YouTube with the open song</summary>
@@ -178,18 +191,27 @@ select{padding:6px 8px;min-height:32px}
     <button id="libClose">Close</button>
   </div>
 </div>
+<dialog id="guideDialog" aria-labelledby="guideTitle">
+  <form method="dialog"><button>Done</button></form>
+  <h2 id="guideTitle">Add melody to this sheet</h2>
+  <p>Choose your melody MIDI, Songline JSON, or a solo voice or instrument recording (WAV or MP3). Start both sources at the same point or adjust the offset.</p>
+  <label>Offset (seconds) <input id="guideOffset" type="number" step="any" value="0"></label>
+  <input id="guideFile" aria-label="Melody file" type="file" accept=".mid,.midi,.json,.wav,.mp3">
+  <button id="saveGuide">Attach melody</button>
+  <p id="guideMessage" role="status"></p>
+</dialog>
 <div id="karaoke" aria-live="polite">
   <div class="kline cur" id="kcur"></div>
   <div class="kline next" id="knext"></div>
 </div>
-<footer>
-  <div class="group">
+<footer aria-label="Playback and settings">
+  <div class="group transport">
     <button id="play" class="primary" aria-label="Play">Play</button>
-    <button id="restart" title="Back to start">⏮</button>
+    <button id="restart" aria-label="Back to start" title="Back to start">⏮</button>
     <button id="loopBtn" aria-pressed="false" title="Loop the current line">Loop line</button>
     <button id="micBtn" aria-pressed="false" title="Show your sung pitch">Mic</button>
     <button id="viewBtn" title="Switch between piano roll and staff">Staff</button>
-    <button id="moreBtn" aria-expanded="false">More</button>
+    <button id="moreBtn" aria-controls="more" aria-expanded="false">Settings</button>
   </div>
   <div class="ctl"><label for="tempo">Tempo <output id="tempoOut"></output></label>
     <input type="range" id="tempo" min="40" max="140" step="5" value="100"></div>
@@ -220,6 +242,7 @@ select{padding:6px 8px;min-height:32px}
 <script src="practice.js"></script>
 <script src="midi.js"></script>
 <script src="imports.js"></script>
+<script src="recording.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

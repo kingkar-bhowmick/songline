@@ -243,6 +243,7 @@ function prepare() {
   const sorted = ms.slice().sort((a, b) => a - b);
   S.clef = sorted[sorted.length >> 1] < 60 ? 'bass' : 'treble';
   buildLines(song.notes);
+  S.sheetLines = song.sheet ? sheetLyricLines(song) : [];
   rebuildPractice();
   S.stats = new Map(); S.trace = []; renderedLine = -2;
   $('transOut').textContent = (S.shift > 0 ? '+' : '') + S.shift + (S.shift === -12 ? ' (8va down)' : '') + ' · ' + S.key.name;
@@ -650,7 +651,7 @@ function draw() {
   if (!S.song) { requestAnimationFrame(draw); return; }
   syncMedia(now);
   practiceFrame(now);
-  if (cv.hidden) { drawKaraoke(now); requestAnimationFrame(draw); return; }
+  if (cv.hidden) { drawKaraoke(now); recordFrame(); requestAnimationFrame(draw); return; }
   const ppb = S.zoom * (W < 560 ? 0.75 : 1);
   const gut = 46, px = Math.max(gut + 40, W * 0.28);
   const X = b => px + (b - now) * ppb;
@@ -679,7 +680,7 @@ function draw() {
     g2.font = `600 14px ${getComputedStyle(document.body).fontFamily}`; g2.fillStyle = colors.ink;
     for (const c of bar.chords) g2.fillText(chordName(c.name, S.shift, S.key), X(c.t) + 3, chordY);
   }
-  if (S.view === 'staff') drawStaff(X, now, top, bot, gut); else drawRoll(X, now, top, bot, gut);
+  if (S.view === 'staff' && !(S.song.sheet && !S.song.notes.length)) drawStaff(X, now, top, bot, gut); else drawRoll(X, now, top, bot, gut);
   if (enabled("live")) drawTrace(X, now, top, bot, b0);
 
   // playhead
@@ -697,6 +698,7 @@ function draw() {
     g2.textAlign = 'center'; g2.fillText(String(Math.floor(now - T.countFrom) + 1), (px + W) / 2, (top + bot) / 2); g2.textAlign = 'left';
   }
   drawKaraoke(now);
+  recordFrame();
   requestAnimationFrame(draw);
 }
 function noteStyle(i, n, now) {
@@ -721,6 +723,18 @@ function drawRoll(X, now, top, bot, gut) {
   }
   const font = getComputedStyle(document.body).fontFamily;
   const ppb = X(1) - X(0);
+  if (S.song.sheet && !S.song.notes.length && enabled('reference')) {
+    g2.fillStyle = alpha(colors.accent, .20);
+    for (const event of S.events) {
+      if (event.type !== 'chord') continue;
+      const left = Math.max(gut,X(event.beat)), right = Math.min(W,X(event.beat+event.dur));
+      if (right <= left) continue;
+      const pcs = new Set(event.tones.slice(1).map(m => m%12));
+      for (let m = S.myLo; m <= S.myHi; m++) {
+        if (pcs.has(m%12)) g2.fillRect(left,Y(m)+1,right-left,Math.max(2,rh-2));
+      }
+    }
+  }
   const lay = layoutLyrics(`roll|${ppb}|${top}|${bot}`, ppb, 1,
     (n, size) => { const y = Y(n.midi + S.shift + octave()); return [y + rh + 2, y - size - 2]; });
   S.song.notes.forEach((n, i) => {
@@ -888,7 +902,16 @@ function lineHtml(li) {
 }
 const esc = s => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 function drawKaraoke(now) {
-  if (!S.lines.length) return;
+  if (!S.lines.length) {
+    const lines = S.sheetLines;
+    const i = lines.findLastIndex(line => line.start <= Math.max(0,now));
+    if (i !== renderedLine) {
+      $('kcur').textContent = lines[i]?.text || '';
+      $('knext').textContent = lines[i+1]?.text || '';
+      renderedLine = i;
+    }
+    return;
+  }
   const li = lineIndexAt(now);
   if (li !== renderedLine) { $('kcur').innerHTML = lineHtml(li); $('knext').innerHTML = lineHtml(li + 1); renderedLine = li; }
   for (const el of $('kcur').children) {
@@ -1087,6 +1110,8 @@ function setup() {
 
 async function boot() {
   setup();
+  setupGuide();
+  setupRecording();
   try { const r = await fetch('demo.json'); if (r.ok) demo = await r.json(); } catch { /* offline first run */ }
   const last = store.get('lastSong', null), saved = await dbAll();
   const rec = saved.find(s => s.id === last);

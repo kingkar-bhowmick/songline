@@ -25,8 +25,7 @@ function estimateChord(samples, rate) {
   return best>2 ? name : '';
 }
 
-async function analyzeAudio(file, tempo) {
-  const mode = $('extract').value;
+async function analyzeAudio(file, tempo, mode = $('extract').value, progress = toast) {
   const bytes = await file.arrayBuffer();
   const hash = new Uint8Array(await crypto.subtle.digest('SHA-256',bytes));
   const cacheKey = [hash.join('.'),tempo,mode].join('/');
@@ -61,7 +60,7 @@ async function analyzeAudio(file, tempo) {
       }
     }
     if (i%(hop*100)===0) {
-      toast('Analyzing locally… '+Math.floor(100*i/data.length)+'%');
+      progress('Analyzing locally… '+Math.floor(100*i/data.length)+'%');
       await new Promise(resolve=>setTimeout(resolve,0));
     }
   }
@@ -154,14 +153,17 @@ function parseSheet(text,title) {
     chords.push({name:name.replace('min','m'),t:index*4});
     return index;
   };
-  for (const line of text.split(/\r?\n/)) {
+  for (const raw of text.split(/\r\n?|\n/)) {
+    const line=raw.replace(/\t/g,'    ').replace(/\u00a0/g,' ').replace(/♯/g,'#').replace(/♭/g,'b')
+      .replace(/\[\/?(?:tab|ch)\]/gi,'');
+    if (/^\s*Capo\s*:?\s*(?:fret\s*)?\d+\s*$/i.test(line)) continue;
     const directive=line.match(/^\{(title|t|comment|c):\s*(.*?)\}$/i);
     if (directive) {
       if (/^t/i.test(directive[1])) title=directive[2];
       else rows.push(directive[2]);
       continue;
     }
-    const tokens=[...line.matchAll(/[^\s|]+/g)];
+    const tokens=[...line.matchAll(/[^\s|:%]+/g)];
     if (tokens.length && tokens.every(m=>chordToken.test(m[0]))) {
       rows.push(tokens.map(m=>({index:add(m[0]),col:m.index})));
       continue;
@@ -236,5 +238,67 @@ function setupImports() {
       await keepSong({...S.song,title:S.song.title+' · YouTube',youtube:id,audio:null,cacheKey:null,localId:'video-'+id});
       closeLibrary();
     } catch { toast('Open a song and enter a valid YouTube URL.'); }
+  };
+}
+
+// The sheet timeline is approximate. Attach a separate performance for vocal targets.
+function sheetLyricLines(song) {
+  const events = song.bars.flatMap(bar => bar.chords), lines = [];
+  let start = 0;
+  for (const [i, row] of song.sheet.entries()) {
+    if (Array.isArray(row)) start = events[row[0]?.index]?.t ?? start;
+    else if (Array.isArray(song.sheet[i-1]) && row.trim() && !/^\s*\[/.test(row) && !/^\s*[eBGDAE]?\|/.test(row)) {
+      lines.push({start, text:row.trim()});
+    }
+  }
+  return lines;
+}
+
+function setupGuide() {
+  $('attachGuide').onclick = () => {
+    $('guideMessage').textContent = '';
+    $('guideDialog').showModal();
+  };
+  $('saveGuide').onclick = async () => {
+    const button = $('saveGuide'), message = $('guideMessage'), file = $('guideFile').files[0];
+    if (!file) {
+      message.textContent = 'Choose a melody file first.';
+      $('guideFile').focus();
+      return;
+    }
+    const offsetInput = $('guideOffset');
+    const offset = offsetInput.value === '' ? 0 : offsetInput.valueAsNumber;
+    if (offsetInput.validity.badInput || !Number.isFinite(offset)) {
+      message.textContent = 'Enter an offset in seconds.';
+      offsetInput.focus();
+      return;
+    }
+    const song = S.song, id = S.songId;
+    button.disabled = true;
+    try {
+      let source;
+      if (/\.(wav|mp3)$/i.test(file.name)) source = await analyzeAudio(file, song.tempo, 'melody', text => { message.textContent = text; });
+      else if (/\.midi?$/i.test(file.name)) source = readMidi(await file.arrayBuffer(), file.name);
+      else if (/\.json$/i.test(file.name)) source = JSON.parse(await file.text());
+      if (!Array.isArray(source?.notes) || !(source.tempo > 0)) throw Error('Choose a supported melody file.');
+      const ratio = song.tempo/source.tempo, shift = offset*song.tempo/60;
+      const notes = source.notes.flatMap(note => {
+        const t = note.t*ratio + shift, end = t + note.dur*ratio;
+        if (!Number.isFinite(t) || !Number.isFinite(end) || !Number.isInteger(note.midi) ||
+            note.midi<0 || note.midi>127 || end<=Math.max(0,t)) return [];
+        return [{t:Math.max(0,t),dur:end-Math.max(0,t),midi:note.midi,lyric:typeof note.lyric==='string' ? note.lyric : ''}];
+      }).sort((a,b)=>a.t-b.t);
+      if (!notes.length) throw Error('No usable melody notes found at this offset.');
+      if (S.song !== song) throw Error('The active song changed. Reopen its melody dialog.');
+      const total = notes.reduce((end,n)=>Math.max(end,n.t+n.dur),song.totalBeats);
+      const timeline = practiceSong(song.title,song.tempo,total,notes);
+      const updated = {...song,notes,bars:song.bars.concat(timeline.bars.slice(song.bars.length)),totalBeats:total};
+      await dbPut({id,song:updated,added:Date.now()});
+      openSong(updated,id);
+      $('guideFile').value = '';
+      $('guideDialog').close();
+      toast('Melody saved with this sheet.');
+    } catch (error) { message.textContent = error.message; }
+    finally { button.disabled = false; }
   };
 }
