@@ -7,6 +7,7 @@ run:            ## serve the app at http://localhost:8765/
 	$(PYTHON) tools/serve.py
 
 test:           ## unit tests (browser tests run too when Playwright is installed)
+	node tests/test_pitch.cjs
 	$(PYTHON) -m unittest discover -s tests -v
 
 demo:           ## regenerate app/demo.json from songs/amazing_grace.txt

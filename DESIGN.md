@@ -35,3 +35,7 @@ Verify the four modes, settings and library at phone, tablet and desktop widths.
 Show the source of pitch targets alongside a pasted sheet. Shade chord tones in amber for harmony practice and keep the live trace blue. Only attached melody notes use the scored note treatment. Show current and next lyric lines using the sheet’s approximate chord timeline whenever timed lyrics are unavailable.
 
 Place Overlays, Camera and Record together beside the practice modes. Keep the camera behind the practice content and use translucent surfaces for contrast. Recording composes a local video with the microphone, enabled pitch graph, current chord diagram, strumming beat and karaoke lines. Camera and recording require an explicit action.
+
+## Song preparation and mixer
+
+Open preparation from Songs or an audio file drop. Keep the upload and vocal-analysis choice visible and fold lyrics and timing overrides into a disclosure. Announce progress where the action starts and keep cancellation reachable. The mixer uses native sliders and mute checkboxes in the same dialog style as Overlays. Keep the recording source explicit so the original mix and stems do not double one another.

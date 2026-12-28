@@ -89,7 +89,7 @@ button[aria-pressed="true"]{background:var(--accent-soft);border-color:var(--acc
 #songList{list-style:none;padding:0;margin:0 0 16px;display:grid;gap:8px;max-width:560px}
 #songList li{display:flex;gap:8px;align-items:center}
 #songList button.song{flex:1;text-align:left}
-input[type=file]{display:none}
+#fileIn{display:none}
 .range{font-size:12px;text-transform:none;letter-spacing:0;font-variant-numeric:tabular-nums}
 .range.ok{color:var(--good)} .range.out{color:var(--bad)}
 button.small{padding:4px 10px;min-height:30px;font-size:12px}
@@ -119,8 +119,10 @@ select{padding:6px 8px;min-height:32px}
   </fieldset>
   <div class="practice-tools">
   <select id="exercise" aria-label="Vocal Exercises"><option value="">Vocal Exercises</option><option>Sa Re Ga Ma</option><option>Western scale</option><option>Sustain</option><option>Intervals</option><option>Warm-up</option><option>Free singing</option><option>Reference melody</option></select>
+  <button id="mixerBtn">Mixer</button>
   <button id="options">Overlays</button>
   <button id="cameraBtn" aria-pressed="false">Camera</button>
+  <button id="micSettingsBtn">Mic settings</button>
   <button id="recordBtn" aria-pressed="false">Record</button>
   </div>
 </nav>
@@ -130,6 +132,32 @@ select{padding:6px 8px;min-height:32px}
   <div id="switches"></div>
   <label>Vocal octave <select id="octave"><option value="-12">−1</option><option selected>0</option><option value="12">+1</option></select></label>
   <label>Strum <select id="pattern"><option>↓·↓↑·↑↓↑</option><option>↓·</option><option>↓↑</option></select></label>
+</dialog>
+<dialog id="micDiagnostics" aria-labelledby="micTitle">
+  <form method="dialog"><button>Done</button></form>
+  <h2 id="micTitle">Microphone</h2>
+  <label class="mixer-choice">Mode <select id="micMode"><option value="music">Music / Raw Audio</option><option value="speech">Speech</option></select></label>
+  <label class="mixer-choice">Input <select id="micDevice"><option value="">System default</option></select></label>
+  <p>Stop microphone use to change its mode or input.</p>
+  <button id="micMeterBtn">Start level meter</button>
+  <button id="audioRecordBtn" aria-pressed="false">Record audio-only test</button>
+  <meter id="micLevel" aria-label="Microphone input RMS" min="0" max="1" value="0"></meter>
+  <pre id="micDetails"></pre>
+  <details><summary>Track events</summary><pre id="micEvents"></pre></details>
+</dialog>
+<dialog id="mixer" aria-labelledby="mixerTitle">
+  <form method="dialog"><button>Done</button></form>
+  <h2 id="mixerTitle">Karaoke mixer</h2>
+  <label class="mixer-choice">Preset <select id="mixPreset"><option value="">Choose preset</option><option>Listen</option><option>Sing Along</option><option>Karaoke</option><option>Free Practice</option></select></label>
+  <label class="mixer-choice" id="vocalBackingLabel" hidden>Recording source <select id="vocalBacking">
+    <option value="both">Vocals and instruments</option>
+    <option value="none">No backing recording</option>
+    <option value="vocals">Isolated vocal</option>
+    <option value="instrumental">Instrumental</option>
+    <option value="original">Original audio</option>
+  </select></label>
+  <div id="mixerNotice" hidden><p id="mixerNoticeText" role="status"></p><button id="mixGuide">Enable guide piano</button></div>
+  <div id="mixerTracks"></div>
 </dialog>
 <div id="stage">
   <video id="cameraView" muted autoplay playsinline hidden></video>
@@ -143,7 +171,7 @@ select{padding:6px 8px;min-height:32px}
   <div id="strum"></div>
   <div id="chart" hidden></div>
   <div class="score-panel">
-    <div id="sheetGuide" hidden><span id="guideStatus"></span> <button id="attachGuide">Add melody</button></div>
+    <div id="sheetGuide" hidden><span id="guideStatus"></span> <button id="attachGuide">Add melody</button> <label id="vocalContourLabel" hidden><input type="checkbox" id="show-vocalContour" checked> <span id="vocalContourName">Vocal pitch</span></label> <button id="editMelody" hidden>Review melody</button> <button id="recordingKeyNotice" hidden>Recording paused · Mixer</button></div>
     <canvas id="score" aria-label="Scrolling melody with lyrics"></canvas>
   </div>
   <div id="tuner" aria-live="off"></div>
@@ -170,9 +198,9 @@ select{padding:6px 8px;min-height:32px}
     <h2>Songs</h2>
     <p>Files stay in this browser. MIDI uses the top note of the first pitched track. Import Songline JSON, MIDI, MP3, WAV, ChordPro or text.</p>
     <div id="imports">
-      <label>Audio &amp; sheet BPM <input id="importTempo" type="number" min="30" max="300" value="90"></label>
-      <select id="extract" aria-label="Audio analysis"><option value="chords">Extract chords</option><option value="melody">Extract reference melody</option><option value="both">Extract both</option></select>
-      <p>Major and minor chord estimates. Melody works best with a solo voice or instrument. Recordings retain their original key.</p>
+      <label>Chord sheet BPM <input id="importTempo" type="number" min="30" max="300" value="90"></label>
+      <button id="prepareOpen" class="primary">Prepare Song</button>
+      <button id="exportSong">Export Song JSON</button>
       <button onclick="document.getElementById('fileIn').click()">Load song file…</button>
       <input type="file" id="fileIn" accept=".json,.mp3,.wav,.mid,.midi,.cho,.chopro,.chordpro,.pro,.txt,.tab">
       <details><summary>Paste chords, lyrics or tab</summary>
@@ -180,6 +208,15 @@ select{padding:6px 8px;min-height:32px}
         <textarea id="paste" rows="6" placeholder="[C]Sing along [G]here" aria-label="Chord sheet"></textarea>
         <p>Paste plain text with chords above lyrics or inline ChordPro. Each chord gets four practice beats at the chosen BPM.</p>
         <button id="addSheet">Open sheet</button>
+      </details>
+      <details><summary>Attach lyrics to the open song</summary>
+        <label>Lyrics file <input id="lyricsFile" type="file" accept=".txt,.lrc"></label>
+        <textarea id="lyricsPaste" rows="4" aria-label="Lyrics" placeholder="Plain text or LRC"></textarea>
+        <button id="saveLyrics">Save lyrics</button>
+      </details>
+      <details><summary>Link local audio to the open song</summary>
+        <label>Track <select id="relinkLayer"><option value="original">Original full mix</option><option value="vocals">Vocals</option><option value="instrumental">Instrumental backing</option></select></label>
+        <input id="audioRelink" type="file" accept=".mp3,.wav" aria-label="Local audio recording">
       </details>
       <details><summary>Pair YouTube with the open song</summary>
         <input id="youtube" type="url" aria-label="YouTube URL" placeholder="YouTube URL">
@@ -191,14 +228,54 @@ select{padding:6px 8px;min-height:32px}
     <button id="libClose">Close</button>
   </div>
 </div>
+<dialog id="prepareDialog" aria-labelledby="prepareTitle">
+  <h2 id="prepareTitle">Prepare Song</h2>
+  <fieldset id="prepareFields">
+    <label>MP3 or WAV <input id="prepareFile" type="file" accept=".mp3,.wav"></label>
+    <p id="prepareName"></p>
+    <label>Vocal analysis <select id="prepareVocal">
+      <option value="skip">Chords and timing</option>
+      <option value="separate">Separate vocals and extract melody</option>
+      <option value="clean">Solo vocal recording</option>
+    </select></label>
+    <details><summary>Lyrics and timing</summary>
+      <label>Lyrics file <input id="prepareLyricsFile" type="file" accept=".txt,.lrc"></label>
+      <label>Pasted lyrics <textarea id="prepareLyrics" rows="4" placeholder="Plain text or LRC"></textarea></label>
+      <label>BPM override <input id="prepareBpm" type="number" min="30" max="300" step="any" placeholder="Auto"></label>
+      <label>Time signature <select id="prepareMeter"><option>4/4</option><option>3/4</option><option>2/4</option><option>6/8</option></select></label>
+    </details>
+  </fieldset>
+  <p id="prepareStatus" role="status"></p>
+  <button id="prepareStart" class="primary" disabled>Prepare and open</button>
+  <button id="prepareCancel">Cancel</button>
+</dialog>
+<dialog id="melodyEditor" aria-labelledby="melodyTitle">
+  <form method="dialog"><button>Done</button></form>
+  <h2 id="melodyTitle">Review melody</h2>
+  <p>Edit one row per note. The columns are start seconds, duration seconds, and MIDI pitch.</p>
+  <audio id="editPreview" controls preload="metadata" aria-label="Reference recording" hidden></audio>
+  <button id="previewGuide">Preview guide piano</button>
+  <textarea id="melodyRows" rows="10" aria-label="Melody notes"></textarea>
+  <p id="melodyError" role="status"></p>
+  <button id="applyMelody">Save corrections</button>
+</dialog>
 <dialog id="guideDialog" aria-labelledby="guideTitle">
   <form method="dialog"><button>Done</button></form>
-  <h2 id="guideTitle">Add melody to this sheet</h2>
-  <p>Choose your melody MIDI, Songline JSON, or a solo voice or instrument recording (WAV or MP3). Start both sources at the same point or adjust the offset.</p>
-  <label>Offset (seconds) <input id="guideOffset" type="number" step="any" value="0"></label>
+  <h2 id="guideTitle">Add melody</h2>
+  <p>Choose MIDI, Songline JSON, or a WAV or MP3 recording. Use the offset to align the melody with this song.</p>
   <input id="guideFile" aria-label="Melody file" type="file" accept=".mid,.midi,.json,.wav,.mp3">
-  <button id="saveGuide">Attach melody</button>
+  <div id="guideAudioOptions" hidden>
+    <label>Recording type <select id="guideAudioMode">
+      <option value="clean">Clean vocal — analyse directly</option>
+      <option value="full">Full song — separate vocals first</option>
+    </select></label>
+    <button id="extractGuide" type="button" hidden>Extract Lead Vocal</button>
+    <button id="cancelExtract" type="button" hidden>Cancel extraction</button>
+    <audio id="vocalPreview" controls preload="metadata" aria-label="Extracted vocal preview" hidden></audio>
+  </div>
   <p id="guideMessage" role="status"></p>
+  <label>Offset (seconds) <input id="guideOffset" type="number" step="any" value="0"></label>
+  <button id="saveGuide">Attach melody</button>
 </dialog>
 <div id="karaoke" aria-live="polite">
   <div class="kline cur" id="kcur"></div>
@@ -222,10 +299,8 @@ select{padding:6px 8px;min-height:32px}
       <button id="reportBtn" class="small" title="How you're landing your note changes">Report</button></div>
     <div id="rangeOut" class="range"></div></div>
   <div id="more" hidden>
-    <div class="ctl"><label for="guideVol">Guide piano <output id="guideOut"></output></label>
-      <input type="range" id="guideVol" min="0" max="100" step="5" value="80"></div>
-    <div class="ctl"><label for="chordVol">Chords <output id="chordOut"></output></label>
-      <input type="range" id="chordVol" min="0" max="100" step="5" value="35"></div>
+    <div class="ctl"><label for="micSensitivity">Mic sensitivity</label>
+      <input type="range" id="micSensitivity" min="0" max="100" value="50"></div>
     <div class="ctl"><label for="zoom">Zoom <output id="zoomOut"></output></label>
       <input type="range" id="zoom" min="40" max="200" step="10" value="90"></div>
     <div class="ctl">My range
@@ -242,6 +317,8 @@ select{padding:6px 8px;min-height:32px}
 <script src="practice.js"></script>
 <script src="midi.js"></script>
 <script src="imports.js"></script>
+<script src="prepare-song.js"></script>
+<script src="microphone.js"></script>
 <script src="recording.js"></script>
 <script src="app.js"></script>
 </body>

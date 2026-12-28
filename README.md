@@ -84,6 +84,58 @@ If you have `make`, the same commands are available as `make run` and `make test
 | Keyboard | **Space** play/pause, **L** loop line, **Home** back to the start. |
 | Drop a `.json` song file on the page | Load it (same as **Songs → Load song file…**). |
 
+### Add a melody from a recording
+
+Open a song or chord sheet and choose **Add melody** or **Replace melody**.
+Choose **Clean vocal** for a solo WAV or MP3 and attach it directly. MIDI and
+Songline JSON still work in the same dialog.
+
+To extract from a full mix, use the optional local server on an Apple Silicon
+Mac (macOS 13 or later) with a native Python 3.11. Stop any running Songline
+server on port 8765, then run these commands from the project directory.
+
+```sh
+python3.11 -m venv .venv-vocals
+.venv-vocals/bin/python -m pip install mlx-audio-separator==0.1.20 librosa==0.11.0 onnx
+.venv-vocals/bin/python tools/serve.py --vocals
+```
+
+Open <http://localhost:8765/> on the Mac. Choose **Full song** and click
+**Extract Lead Vocal**. Preview the result, set the offset in seconds, then
+attach the melody. A positive offset starts the recording later on the song
+timeline. Full-song extraction accepts mono or stereo WAV and MP3 files up
+to 100 MiB and 15 minutes long.
+
+The first extraction needs internet access to download the UVR MDX-Net model
+weights (about 115 MiB combined). MLX runs both the vocal/instrumental split
+and the lead-vocal pass in one local worker. ONNX reads the checkpoint for
+conversion. If lead isolation fails, Songline offers the combined vocal
+stem and says so. Backing singers and separation artifacts can cause incorrect
+pitches and gaps. Librosa pYIN leaves uncertain frames and silence unscored.
+
+For a new recording, use **Songs → Prepare Song** or drop an MP3 or WAV onto
+Songline. Preparation reads common audio tags and estimates chords, key and
+tempo. The local vocal server enables separation and melody extraction.
+**Review melody** lets you preview and edit timestamps and MIDI pitches.
+Paste lyrics or attach TXT or LRC during preparation or from the Songs panel.
+LRC timing is preserved and plain-text placement is approximate.
+
+The **Mixer** has four presets and independent volume and mute controls. Choose
+a recording source to switch between stems and full mix. Use the vocal pitch
+checkbox on the score to show or hide the recorded pitch contour. Use the
+mixer to mute or solo the retained voice independently. Local recordings follow
+the practice key. Vocal octave also shifts the voice while leaving the
+instrumental stem in its current register. For combinations outside the
+browser’s playback range, use guide piano.
+
+**Export Song JSON** saves the musical data and recording references. Import
+the JSON to practice without reanalysis. Use **Link local audio to the open
+song** to reconnect separate audio files.
+
+The server holds the last three extraction results until it exits. Attached
+stems and notes stay with the song in browser storage and work offline.
+Normal practice and clean-vocal imports work without the optional packages.
+
 ### Measuring your range
 
 **Measure** (next to **Fit**, and also under **More → My range**) opens a short two-step check:

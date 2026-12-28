@@ -19,6 +19,7 @@ import ssl
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from vocal_jobs import VocalJobs  # noqa: E402
 from txt2song import FORMAT, SongError, compile_song  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -62,6 +63,22 @@ def load_song(src):
 
 class Handler(http.server.SimpleHTTPRequestHandler):
     song_dirs = DEFAULT_SONG_DIRS
+    vocal_jobs = None
+    vocal_hosts = ()
+
+    def vocal_request(self, path):
+        if not self.vocal_jobs:
+            return self.send_json({"error": "Full-song extraction requires the local server with --vocals. See README setup."}, 503)
+        try:
+            return self.vocal_jobs.route(self, path)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def do_POST(self):
+        self.vocal_request(self.path)
+
+    def do_DELETE(self):
+        self.vocal_request(self.path)
 
     def send_json(self, obj, status=200):
         body = json.dumps(obj).encode()
@@ -74,6 +91,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
     def do_GET(self):
         p = self.path.split("?", 1)[0].split("#", 1)[0]
+        if p == "/api/vocal" or p.startswith("/api/vocal/"):
+            return self.vocal_request(p)
         if not p.startswith("/songs/"):
             return super().do_GET()
         songs = find_songs(self.song_dirs, log=self.log_message)
@@ -126,7 +145,10 @@ def main(argv=None):
                     help="song folder to serve (repeatable; default: songs/ and my-songs/)")
     ap.add_argument("--cert", help="TLS certificate (PEM) — serve https; needed for the mic on other devices")
     ap.add_argument("--key", help="TLS private key (PEM) for --cert")
+    ap.add_argument("--vocals", action="store_true", help="enable optional local vocal extraction")
     a = ap.parse_args(argv)
+    if a.vocals and a.host not in ("127.0.0.1", "localhost"):
+        ap.error("--vocals requires a loopback host (127.0.0.1 or localhost)")
     if bool(a.cert) != bool(a.key):
         ap.error("--cert and --key go together")
     dirs = [os.path.abspath(os.path.expanduser(d)) for d in a.songs] if a.songs else DEFAULT_SONG_DIRS
@@ -140,6 +162,10 @@ def main(argv=None):
     except OSError as e:
         raise SystemExit(f"error: can't listen on {a.host}:{a.port} ({e.strerror}). "
                          f"Is something else using the port? Try --port {a.port + 1}.")
+    if a.vocals:
+        handler.func.vocal_jobs = VocalJobs()
+        port = httpd.server_address[1]
+        handler.func.vocal_hosts = {f"{host}:{port}" for host in ("localhost", "127.0.0.1")}
     scheme = "http"
     if a.cert:
         sc = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -167,6 +193,10 @@ def main(argv=None):
         httpd.serve_forever()
     except KeyboardInterrupt:
         print()
+    finally:
+        httpd.server_close()
+        if handler.func.vocal_jobs:
+            handler.func.vocal_jobs.close()
 
 
 if __name__ == "__main__":

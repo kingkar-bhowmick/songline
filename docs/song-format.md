@@ -249,3 +249,22 @@ with repeats already unrolled.
 | `notes[].midi` | MIDI note number (60 = middle C). |
 | `notes[].lyric`, `hyphen` | The syllable, and whether the word continues on the next syllable. |
 | `notes[].melisma` | `true` when the note continues the previous syllable (no new lyric). |
+
+
+### Prepared song fields
+
+The existing beat-based `bars` and `notes` remain the playback timeline.
+Prepared files may also include these optional fields.
+
+| Field | Contents |
+|---|---|
+| `duration`, `timeSignature` | Seconds and the starting meter pair |
+| `notes[].startSeconds`, `notes[].durationSeconds` | Seconds derived from the canonical beat values |
+| `pitchContour` | Points with `t` in seconds, fractional `midi` and optional confidence |
+| `lyrics`, `timedLyrics`, `lyricOffset`, `lyricTiming` | Original text, ordered lines with second-based `t` and `text`, optional word points, a global offset in seconds and timing provenance |
+| `sheet`, `tablature` | Chord sheet rows with literal text or indexed chord cells, plus optional tab as text or text rows |
+| `audio`, `guideStems` | Separate recording references by filename, with stem offset in seconds and lead-vocal identification when known |
+| `analysis`, `practice` | Analysis provenance and confidence, plus preferred semitone shift, vocal octave and capo |
+
+Exports keep recordings in separate files. Use the existing library controls
+to link those files after importing on another device.

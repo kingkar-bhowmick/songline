@@ -41,7 +41,7 @@ function rebuildPractice() {
   }, fret * .12);
   const best = [0,1,2,3,4,5,6,7].sort((a,b) => cost(a)-cost(b))[0];
   $('suggest').textContent = best ? 'Try capo ' + best : 'Try open';
-  $('suggest').onclick = () => { $('capo').value = best; rebuildPractice(); };
+  $('suggest').onclick = () => { $('capo').value = best; $('capo').onchange(); };
   $('progression').replaceChildren(...changes.map(c => {
     const button = document.createElement('button');
     button.textContent = shapeName(c.name);
@@ -92,14 +92,22 @@ function practiceFrame(now) {
 
 const octave = () => +$('octave').value;
 const enabled = id => $('show-'+id).checked;
+function showVocalContour() {
+  return enabled('vocalContour') && $('mode').value !== 'Guitar' && !!S.song?.pitchContour?.length;
+}
 function layoutPractice() {
   $('guitar').hidden = !enabled('guitar') || !changes.length;
   $('emptyChords').hidden = !enabled('guitar') || !!changes.length || !!S.song?.sheet;
   $('strum').hidden = !enabled('strum');
-  $('score').hidden = !enabled('live') && !enabled('reference');
-  $('karaoke').hidden = !enabled('lyrics') || !(S.lines.length || S.sheetLines?.length);
-  $('sheetGuide').hidden = !S.song?.sheet;
-  $('guideStatus').textContent = S.song?.notes.length ? 'Melody attached' : 'Chord tones · harmony practice';
+  $('vocalContourLabel').hidden = !S.song?.pitchContour?.length || $('mode').value === 'Guitar';
+  $('vocalContourName').textContent = S.song?.guideStems?.lead ? 'Lead vocal pitch' : 'Vocal pitch';
+  $('score').hidden = !enabled('live') && !enabled('reference') && !showVocalContour() && $('vocalContourLabel').hidden;
+  $('karaoke').hidden = !enabled('lyrics') || !(S.karaokeLines?.length || S.sheetLines?.length);
+  $('sheetGuide').hidden = !S.song || S.songId === 'exercise';
+  $('guideStatus').textContent = S.song?.attachedMelody || (S.song?.sheet && S.song.notes.length)
+    ? 'Melody attached' : S.song?.sheet ? 'Chord tones · harmony practice' : '';
+  if (S.song?.lyricTiming === 'approximate') $('guideStatus').textContent += ' Lyrics timing is approximate.';
+  $('editMelody').hidden = !S.song?.notes.length || S.songId === 'exercise';
   $('attachGuide').textContent = S.song?.notes.length ? 'Replace melody' : 'Add melody';
   if (enabled('chart') && $('chart').hidden && S.song) renderSheet();
   $('chart').hidden = !enabled('chart');
@@ -113,18 +121,21 @@ function preset(mode) {
   for (const input of $('practiceModes').querySelectorAll('input')) input.checked = input.value === mode;
   const guitar = mode === 'Guitar', free = mode === 'Free Practice';
   const values = {live:!guitar,reference:!guitar,guitar:guitar || mode==='Sing & Play',
-    lyrics:!guitar,chart:!!S.song?.sheet,strum:guitar,original:!free,piano:!free && !guitar,backing:!free};
+    lyrics:!guitar,chart:!!(S.song?.sheet || S.song?.tablature),strum:guitar,original:!free,piano:!free && !guitar,backing:!free};
   for (const [id,value] of Object.entries(values)) $('show-'+id).checked = value;
   layoutPractice();
 }
 function setupPractice() {
+  $('show-vocalContour').checked = store.get('vocalContour',true);
+  $('show-vocalContour').onchange = e => { store.set('vocalContour',e.target.checked); layoutPractice(); };
   for (let i=0;i<=11;i++) $('capo').add(new Option(i,i));
   const labels = {live:'Live pitch graph', reference:'Reference melody', guitar:'Guitar diagrams',
     chart:'Chord sheet', lyrics:'Lyrics', strum:'Strumming guide', original:'Original audio',
     piano:'Guide piano', backing:'Piano chords', click:'Metronome', camera:'Camera'};
   for (const [id,label] of Object.entries(labels)) {
     const row = document.createElement('label');
-    row.innerHTML = `<input type="checkbox" id="show-${id}"> ${label}`;
+    row.innerHTML = `<input type="checkbox" id="show-${id}"> <span>${label}</span>`;
+    if (id === 'original') row.lastChild.id = 'recordingLayerLabel';
     $('switches').append(row);
     row.firstChild.onchange = () => {
       if (id==='click') $('clickBtn').click();
@@ -135,18 +146,19 @@ function setupPractice() {
   $('cameraBtn').onclick = () => { $('show-camera').checked = !enabled('camera'); toggleCamera(); };
   $('options').onclick = () => { $('show-click').checked = S.click; $('layers').showModal(); };
   $('mode').onchange = $('practiceModes').onchange = e => preset(e.target.value);
-  $('capo').onchange = rebuildPractice;
+  $('capo').onchange = () => { store.set('capo.' + S.songId,+$('capo').value); rebuildPractice(); };
   $('pattern').onchange = layoutPractice;
-  $('octave').onchange = () => { prepare(); retime(); };
+  $('octave').onchange = () => { store.set('octave.' + S.songId,octave()); prepare(); retime(); };
   $('exercise').onchange = e => { exercise(e.target.value); e.target.value=''; };
   preset('Sing & Play');
 }
 
-function practiceSong(title, tempo, totalBeats, notes=[], chords=[]) {
-  const bars = Array.from({length:Math.ceil(totalBeats/4)}, (_,i) =>
-    ({t:i*4,n:i+1,pass:1,beats:4,ts:[4,4],chords:[]}));
-  for (const c of chords) bars[Math.floor(c.t/4)].chords.push(c);
-  for (const n of notes) { n.bar = Math.floor(n.t/4)+1; n.lyric ??= ''; }
+function practiceSong(title, tempo, totalBeats, notes=[], chords=[], meter=[4,4]) {
+  const beats = meter[0] * 4 / meter[1];
+  const bars = Array.from({length:Math.ceil(totalBeats/beats)}, (_,i) =>
+    ({t:i*beats,n:i+1,pass:1,beats,ts:meter,chords:[]}));
+  for (const c of chords) bars[Math.floor(c.t/beats)].chords.push(c);
+  for (const n of notes) { n.bar = Math.floor(n.t/beats)+1; n.lyric ??= ''; }
   return {format:'sing-app/1',title,key:'C',tempo,totalBeats,bars,notes};
 }
 
@@ -211,7 +223,7 @@ async function toggleCamera() {
 }
 addEventListener('pagehide',()=>{
   stopCamera();
-  micOff();
-  $('micBtn').setAttribute('aria-pressed','false');
+  stopPracticeRecording();
+  micOff('all');
   stopMedia();
 });

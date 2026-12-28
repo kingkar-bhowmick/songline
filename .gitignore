@@ -6,6 +6,7 @@ certs/
 __pycache__/
 *.pyc
 .venv/
+.venv-vocals/
 venv/
 
 # Editors / OS

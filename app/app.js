@@ -89,14 +89,17 @@ const SAMPLE_FILES = [];
 for (let o = 1; o <= 5; o++) for (const [n, pc] of [['C', 0], ['Ds', 3], ['Fs', 6], ['A', 9]]) SAMPLE_FILES.push([`${n}${o}`, 12 * (o + 1) + pc]);
 SAMPLE_FILES.push(['C6', 84]);
 
-function ensureAudio() {
-  if (ctx) { if (ctx.state === 'suspended') ctx.resume(); return; }
-  ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
-  const comp = ctx.createDynamicsCompressor(); comp.threshold.value = -14; comp.ratio.value = 3;
-  master = ctx.createGain(); master.gain.value = 0.9; master.connect(comp).connect(ctx.destination);
-  guideBus = ctx.createGain(); chordBus = ctx.createGain(); clickBus = ctx.createGain();
-  [guideBus, chordBus, clickBus].forEach(g => g.connect(master));
-  setBusGains();
+function ensureAudio(loadPiano = true) {
+  if (!ctx) {
+    ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
+    const comp = ctx.createDynamicsCompressor(); comp.threshold.value = -14; comp.ratio.value = 3;
+    master = ctx.createGain(); master.gain.value = 0.9; master.connect(comp).connect(ctx.destination);
+    guideBus = ctx.createGain(); chordBus = ctx.createGain(); clickBus = ctx.createGain();
+    [guideBus, chordBus, clickBus].forEach(g => g.connect(master));
+    setBusGains();
+  }
+  if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+  if (!loadPiano || samplesState !== 'none') return;
   samplesState = 'loading';
   Promise.all(SAMPLE_FILES.map(([f, midi]) => fetch(`samples/${f}.mp3`)
     .then(r => { if (!r.ok) throw new Error(`${f}.mp3: HTTP ${r.status}`); return r.arrayBuffer(); })
@@ -106,9 +109,9 @@ function ensureAudio() {
 }
 function setBusGains() {
   if (!ctx) return;
-  guideBus.gain.value = !enabled("piano") ? 0 : (S.guide / 100) ** 1.5;
-  chordBus.gain.value = !enabled("backing") ? 0 : (S.chords / 100) ** 1.5 * 0.55;
-  clickBus.gain.value = 0.5;
+  guideBus.gain.value = !enabled("piano") ? 0 : mixerGain("piano") ** 1.5;
+  chordBus.gain.value = !enabled("backing") ? 0 : mixerGain("backing") ** 1.5 * 0.55;
+  clickBus.gain.value = mixerGain("click") * 0.5;
 }
 function playTone(midi, when, dur, bus, vel) {
   const g = ctx.createGain();
@@ -203,8 +206,8 @@ function schedule() {
     if (e.beat < from || e.beat < T.countEnd - 1e-6) continue;
     if (e.beat >= horizon) break;
     const when = timeOf(e.beat);
-    if (e.type === 'note' && S.guide > 0) playTone(e.midi, when, e.dur * spb, guideBus, 0.85);
-    else if (e.type === 'chord' && S.chords > 0) e.tones.forEach((m, i) => playTone(m, when + i * 0.012, e.dur * spb, chordBus, i ? 0.32 : 0.45));
+    if (e.type === 'note') playTone(e.midi, when, e.dur * spb, guideBus, 0.85);
+    else if (e.type === 'chord') e.tones.forEach((m, i) => playTone(m, when + i * 0.012, e.dur * spb, chordBus, i ? 0.32 : 0.45));
     else if (e.type === 'click' && S.click) playClick(when, e.accent);
   }
   T.schedBeat = Math.max(from, horizon);
@@ -242,12 +245,20 @@ function prepare() {
   if (!ms.length) { S.lo = S.myLo - 2; S.hi = S.myHi + 2; }
   const sorted = ms.slice().sort((a, b) => a - b);
   S.clef = sorted[sorted.length >> 1] < 60 ? 'bass' : 'treble';
-  buildLines(song.notes);
-  S.sheetLines = song.sheet ? sheetLyricLines(song) : [];
+  S.lines = buildLines(song.notes);
+  S.karaokeLines = song.guideLyrics ? buildLines(song.guideLyrics, false)
+    : song.sheet && !song.notes.some(n => n.lyric) ? [] : S.lines;
+  const lyrics = !song.timedLyrics && typeof song.lyrics === 'string' ? lyricData(song.lyrics,song) : song;
+  const timedLyrics = lyrics.timedLyrics;
+  S.lyricOffset = lyrics.lyricOffset || 0;
+  S.sheetLines = timedLyrics?.map(line => ({...line,start:(line.t + S.lyricOffset)*song.tempo/60})) ||
+    (song.sheet ? sheetLyricLines(song) : []);
+  if (timedLyrics?.length) S.karaokeLines = [];
   rebuildPractice();
   S.stats = new Map(); S.trace = []; renderedLine = -2;
   $('transOut').textContent = (S.shift > 0 ? '+' : '') + S.shift + (S.shift === -12 ? ' (8va down)' : '') + ' · ' + S.key.name;
   showRange();
+  updateMixer();
   $('tempoOut').textContent = Math.round(bpm()) + ' bpm';
 }
 // Song range under the key slider, judged against the singer's comfortable range.
@@ -293,7 +304,7 @@ const fitShift = () => fitFor(S.song, S.myLo, S.myHi).sh;
 // line has some length. Then any line still too long for a phone is split near its middle
 // at a word boundary, preferring to split after a longer note.
 const LINE_MAX = 40;
-function buildLines(notes) {
+function buildLines(notes, mapNotes = true) {
   const text = idx => idx.filter(i => !notes[i].melisma).map(i => notes[i].lyric + (notes[i].hyphen ? '-' : ' ')).join('').trim();
   const raw = [];
   let cur = null, prev = null, held = 0, len = 0, lastLyric = '', lastHyphen = false;  // held: beats the last syllable sounds
@@ -322,19 +333,48 @@ function buildLines(notes) {
     }
     return best ? [...split(idx.slice(0, best.k)), ...split(idx.slice(best.k))] : [idx];
   };
-  S.lines = []; S.lineOf = new Array(notes.length);
+  const lines = [];
+  if (mapNotes) S.lineOf = new Array(notes.length);
   for (const idx of raw.flatMap(split)) {
     const ends = idx.map(i => notes[i].t + notes[i].dur);
-    S.lines.push({ idx, start: notes[idx[0]].t, end: Math.max(...ends) });
-    idx.forEach(i => S.lineOf[i] = S.lines.length - 1);
+    lines.push({ idx, start: notes[idx[0]].t, end: Math.max(...ends) });
+    if (mapNotes) idx.forEach(i => S.lineOf[i] = lines.length - 1);
   }
+  return lines;
 }
 
+function validateSong(song) {
+  const positive = n => Number.isFinite(n) && n > 0;
+  const ordered = (items, valid) => Array.isArray(items) && items.every((item,i) =>
+    item && Number.isFinite(item.t) && item.t >= 0 && (!i || item.t >= items[i-1].t) && valid(item));
+  if (song?.format !== 'sing-app/1' || !positive(song.tempo) || !positive(song.totalBeats) ||
+      !song.bars?.length || !ordered(song.bars, bar => positive(bar.beats) && Number.isInteger(bar.n) &&
+        ordered(bar.chords, chord => typeof chord.name === 'string')) ||
+      !ordered(song.notes, note => positive(note.dur) && Number.isInteger(note.midi) && note.midi >= 0 && note.midi <= 127))
+    throw Error('Expected Songline sing-app/1 JSON with valid bars, chords, tempo and melody notes.');
+  const chordCount = song.bars.reduce((sum,bar) => sum + bar.chords.length,0);
+  if (song.sheet && (!Array.isArray(song.sheet) || !song.sheet.every(row => typeof row === 'string' ||
+      Array.isArray(row) && row.every(cell => Number.isInteger(cell?.index) && cell.index >= 0 &&
+        cell.index < chordCount && Number.isFinite(cell.col)))))
+    throw Error('The chord sheet refers to an invalid chord.');
+  if (song.guideLyrics && !ordered(song.guideLyrics, note => positive(note.dur)))
+    throw Error('Guide lyric syllables require ordered beats and positive durations.');
+  if (song.timedLyrics && !ordered(song.timedLyrics, line => typeof line.text === 'string' &&
+      (!line.words || ordered(line.words, word => typeof word.text === 'string'))))
+    throw Error('Timed lyrics require ordered timestamps and text.');
+  if (song.pitchContour && !ordered(song.pitchContour, point => Number.isFinite(point.midi)))
+    throw Error('The pitch contour requires ordered timestamps and finite MIDI pitches.');
+}
 function openSong(song, id) {
-  if (!song || song.format !== 'sing-app/1' || !Array.isArray(song.notes) || !song.bars?.length || !(song.totalBeats > 0) || !(song.tempo > 0))
-    throw new Error('This file is not a Songline song (expected "format": "sing-app/1" with bars and tempo).');
+  validateSong(song);
+  for (const note of [...song.notes, ...(song.guideLyrics || [])]) if (typeof note.lyric !== 'string') note.lyric = '';
   pause(); S.song = song; S.songId = id; S.loop = null; $('loopBtn').setAttribute('aria-pressed', 'false');
   S.tempoPct = store.get('tempo.' + id, 100); $('tempo').value = S.tempoPct;
+  const practice = song.practice || {};
+  S.shift = clamp(store.get('shift.' + id, practice.shift ?? store.get('transpose',0)), -24, 12);
+  $('transpose').value = S.shift;
+  $('capo').value = clamp(store.get('capo.' + id, practice.capo ?? 0), 0, 11);
+  $('octave').value = store.get('octave.' + id, [-12,0,12].includes(practice.octave) ? practice.octave : 0);
   attachMedia(song);
   T.beat = 0; prepare();
   $('songTitle').textContent = song.title + (song.artist ? ' — ' + song.artist : '');
@@ -342,25 +382,6 @@ function openSong(song, id) {
 }
 
 /* ------------------------------------------------------------------- mic */
-let micStream = null, analyser = null, micBuf = null, frameN = 0;
-async function micOn(report = toast) {
-  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-    report('The microphone only works on a secure (https) page. Open Songline from its https address.'); return false;
-  }
-  ensureAudio();
-  try {
-    micStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: false, autoGainControl: false } });
-  } catch (e) {
-    report(e.name === 'NotAllowedError' ? 'Microphone permission was refused. Allow it in the browser’s site settings to see your pitch.'
-                                       : `Couldn't open the microphone (${e.message}).`); return false;
-  }
-  const src = ctx.createMediaStreamSource(micStream);
-  analyser = ctx.createAnalyser(); analyser.fftSize = 2048; micBuf = new Float32Array(analyser.fftSize);
-  src.connect(analyser);
-  toast('Mic on. Headphones help: the guide piano can leak into the mic.', 3500);
-  return true;
-}
-function micOff() { if (micStream) micStream.getTracks().forEach(t => t.stop()); micStream = null; analyser = null; S.pitch = null; $('tuner').textContent = ''; }
 /* ------------------------------------------------------- singer's range */
 // Voice presets: typical comfortable ranges, a starting point to adjust or measure from.
 const VOICES = [['Bass', 40, 60], ['Baritone', 43, 64], ['Tenor', 48, 69], ['Alto', 53, 74], ['Mezzo', 57, 77], ['Soprano', 60, 81]];
@@ -378,21 +399,21 @@ function setMyRange(lo, hi) {
 // Range measurement: the singer holds their lowest, then their highest comfortable
 // note. Only steady stretches count (≥ ~0.4 s within half a semitone), so slides,
 // cracks and stray octave errors from the pitch detector don't set the range.
-let M = null;                       // { step: 'low'|'high'|'done', segs: [], cur: [], low, high, micWasOn }
+let M = null;                       // { step: 'low'|'high'|'done', segs: [], cur: [], low, high }
 const STEADY_FRAMES = 12, STEADY_SPREAD = 0.5;
 const median = a => { if (!a.length) return null; const b = a.slice().sort((x, y) => x - y); return b[b.length >> 1]; };
 async function startMeasure() {
   if (M) return;
   pause();
   // Open the sheet first, so a slow or failed microphone start is visible rather than silent.
-  M = { step: 'starting', segs: [], cur: [], micWasOn: !!micStream };
+  M = { step: 'starting', segs: [], cur: [] };
   $('measure').hidden = false; $('mNote').textContent = '–'; $('mNext').disabled = true;
   $('mText').textContent = 'Starting the microphone… If the browser asks, allow it.';
   const fail = msg => { if (M) { M.step = 'failed'; $('mText').textContent = msg; } };
   try {
-    if (!M.micWasOn && !(await micOn(fail))) return;
+    if (!(await micOn('measure', fail))) return;
   } catch (e) { fail(`Couldn't start measuring (${e.message}).`); return; }
-  if (!M) { if (micStream) micOff(); return; }     // cancelled while the mic was starting
+  if (!M) return;     // cancelled while the mic was starting
   M.step = 'low'; showMeasure();
 }
 function showMeasure() {
@@ -404,9 +425,8 @@ function showMeasure() {
   $('mNote').textContent = M.step === 'done' ? `${plainName(M.low)}–${plainName(M.high)}` : '–';
 }
 function measureFrame() {
-  if (!analyser || (frameN++ & 1) || (M.step !== 'low' && M.step !== 'high')) return;
-  analyser.getFloatTimeDomainData(micBuf);
-  const m = detectPitch(micBuf, ctx.sampleRate);
+  if (!analyser || (M.step !== 'low' && M.step !== 'high')) return;
+  const m = livePitch.read(micBuf, ctx.sampleRate, +$('micSensitivity').value);
   if (m == null) { M.cur = []; return; }
   $('mNote').textContent = plainName(Math.round(m));
   M.cur.push(m);
@@ -457,56 +477,124 @@ function nextMeasure() {
   showMeasure();
 }
 function endMeasure() {
-  if (M && !M.micWasOn) micOff();
+  micOff('measure');
   M = null; $('measure').hidden = true; $('mCoach').hidden = true;
 }
-// McLeod pitch method (normalised square difference), 70–1100 Hz
-function detectPitch(buf, sr) {
-  const n = buf.length; let rms = 0;
-  for (let i = 0; i < n; i++) rms += buf[i] * buf[i];
-  if (Math.sqrt(rms / n) < 0.01) return null;
-  const minLag = Math.floor(sr / 1100), maxLag = Math.min(Math.floor(sr / 70), n >> 1);
+// McLeod normalized square difference. Evaluate the first strong period,
+// with a stricter cutoff when a stronger harmonic repeat suggests an octave error.
+function pitchFrame(buf, sr, floor = 0.0025, hint = null) {
+  const n = buf.length;
+  let mean = 0, power = 0;
+  for (const x of buf) { mean += x; power += x * x; }
+  mean /= n;
+  const rms = Math.sqrt(Math.max(0, power / n - mean * mean));
+  const result = { midi:null, rms, confidence:0 };
+  if (rms < floor) return result;
+  const minLag = Math.max(2, Math.floor(sr / 1300)), maxLag = Math.min(Math.ceil(sr / 45), n >> 1);
   const nsdf = new Float32Array(maxLag + 2);
-  for (let lag = minLag; lag <= maxLag + 1; lag++) {
+  for (let lag = 1; lag <= maxLag + 1; lag++) {
     let ac = 0, m = 0;
-    for (let i = 0, e = n - lag; i < e; i++) { const a = buf[i], b = buf[i + lag]; ac += a * b; m += a * a + b * b; }
+    for (let i = 0, e = n - lag; i < e; i++) {
+      const a = buf[i] - mean, b = buf[i + lag] - mean;
+      ac += a * b; m += a * a + b * b;
+    }
     nsdf[lag] = m > 0 ? 2 * ac / m : 0;
   }
-  const peaks = []; let max = 0, i = minLag;
-  while (i <= maxLag && nsdf[i] > 0) i++;               // skip the zero-lag lobe
+  const peaks = [];
+  let i = 1;
+  while (i <= maxLag && nsdf[i] > 0) i++;
   for (; i <= maxLag; i++) {
-    if (nsdf[i] > 0 && nsdf[i] >= nsdf[i - 1] && nsdf[i] >= nsdf[i + 1]) {
-      let j = i; while (j < maxLag && nsdf[j + 1] > 0 && nsdf[j + 1] >= nsdf[j]) j++;
-      peaks.push(j); if (nsdf[j] > max) max = nsdf[j];
-      while (i <= maxLag && nsdf[i] > 0) i++;
-    }
+    if (i < minLag || nsdf[i] <= 0) continue;
+    let peak = i;
+    for (; i <= maxLag && nsdf[i] > 0; i++) if (nsdf[i] > nsdf[peak]) peak = i;
+    if (nsdf[peak] >= nsdf[peak + 1]) peaks.push(peak);
   }
-  if (!peaks.length || max < 0.75) return null;
-  const p = peaks.find(k => nsdf[k] >= 0.9 * max);
+  const maximum = Math.max(...peaks.map(k => nsdf[k]));
+  if (maximum < 0.78 || !peaks.length) return result;
+  let p = peaks.find(k => nsdf[k] >= 0.94 * maximum);
+  // Only test the octave below when its correlation is measurably better.
+  // A clean sine also repeats at double its period, so proximity alone is insufficient.
+  const octavePeak = peaks.find(k => Math.abs(k / p - 2) < 0.045 &&
+    nsdf[k] - nsdf[p] > (hint !== null && Math.abs(69 + 12 * Math.log2(sr / k / 440) - hint) < 2 ? 0.015 : 0.028));
+  if (octavePeak) p = octavePeak;
   const a = nsdf[p - 1], b = nsdf[p], c = nsdf[p + 1], d = a - 2 * b + c;
-  const lag = d ? p + 0.5 * (a - c) / d : p;
-  return 69 + 12 * Math.log2(sr / lag / 440);
+  const lag = d ? p + Math.max(-0.5, Math.min(0.5, 0.5 * (a - c) / d)) : p;
+  return { midi:69 + 12 * Math.log2(sr / lag / 440), rms, confidence:b };
 }
+function detectPitch(buf, sr) { return pitchFrame(buf, sr).midi; }
+
+function makeLivePitch() {
+  let noise, previous, pending, history, lastVoiced, ambiguous;
+  const reset = () => { noise = 0.0007; previous = pending = null; history = []; lastVoiced = -Infinity; ambiguous = false; };
+  reset();
+  return {reset, get ambiguous() { return ambiguous; }, read(buf, rate, sensitivity, now = performance.now()) {
+    ambiguous = false;
+    if (now - lastVoiced > 95) { previous = pending = null; history = []; }
+    // Limit correlation work while retaining far more bandwidth than the
+    // fundamental range. Average samples before downsampling.
+    const stride = Math.max(1, Math.floor(rate / 12000));
+    const data = new Float32Array(Math.floor(buf.length / stride));
+    for (let i = 0; i < data.length; i++) {
+      for (let j = 0; j < stride; j++) data[i] += buf[i * stride + j] / stride;
+    }
+    const sr = rate / stride;
+    const floor = Math.max(0.0008, noise * 2.4) * 2 ** ((50 - sensitivity) / 25);
+    const quick = pitchFrame(data.subarray(-Math.round(sr * 0.026)), sr, floor, previous);
+    const quickReliable = quick.midi >= 52 && quick.confidence >= 0.9 &&
+      (previous === null || Math.abs(quick.midi - previous) < 6);
+    const frame = quickReliable ? quick : pitchFrame(data, sr, floor, previous);
+    const midi = frame.midi;
+    if (midi === null) {
+      ambiguous = frame.rms >= floor && previous !== null;
+      pending = null;
+      // Learn only quiet frames below the gate, away from a known voiced sound.
+      if (frame.rms < floor && previous === null) noise += (frame.rms - noise) * 0.06;
+      // A clearly silent frame starts a real gap immediately.
+      if (frame.rms < floor * 0.45) { previous = null; history = []; }
+      return null;
+    }
+    if (previous !== null && Math.abs(midi - previous) > 2.5) {
+      if (pending === null || Math.abs(midi - pending) > 1.4) { pending = midi; ambiguous = true; return null; }
+      history = [];
+    }
+    pending = null;
+    previous = midi;
+    lastVoiced = now;
+    history.push(midi);
+    if (history.length > 3) history.shift();
+    return history.length === 3 ? median(history) : midi;
+  }};
+}
+const livePitch = makeLivePitch();
 function activeNote(b) {               // song note sounding at beat b (transposed midi)
   const ns = S.song.notes; let lo = 0, hi = ns.length - 1, k = -1;
   while (lo <= hi) { const m = (lo + hi) >> 1; if (ns[m].t <= b) { k = m; lo = m + 1; } else hi = m - 1; }
   return k >= 0 && b < ns[k].t + ns[k].dur ? k : -1;
 }
 function micFrame(b) {
-  if (!analyser || (frameN++ & 1)) return;
-  analyser.getFloatTimeDomainData(micBuf);
-  const m = detectPitch(micBuf, ctx.sampleRate);
+  if (!analyser) return;
+  const m = livePitch.read(micBuf, ctx.sampleRate, +$('micSensitivity').value);
   S.pitch = m;
   const k = activeNote(b);
   const target = k >= 0 ? S.song.notes[k].midi + S.shift + octave() : null;
   let shown = m;
   if (m != null && S.anyOct && target != null) shown = m - 12 * Math.round((m - target) / 12);
   if (T.playing && b >= 0) {
-    S.trace.push({ b, m: shown });
+    const now = performance.now();
+    const previous = m === null ? null : S.trace.findLast(point => point.m !== null);
+    if (m !== null && previous && now - previous.at <= 100 && b > previous.b && Math.abs(m - previous.m) < 2) {
+      // Fill only short ambiguous holes between agreeing pitches. Scoring uses m.
+      for (let i = S.trace.length - 1; i >= 0; i--) {
+        const point = S.trace[i];
+        if (point.m !== null || !point.ambiguous || point.b <= previous.b) break;
+        point.m = previous.m + (m - previous.m) * (point.b - previous.b) / (b - previous.b);
+      }
+    }
+    S.trace.push({ b, m, at:now, ambiguous:livePitch.ambiguous });
     if (S.trace.length > 4000) S.trace.splice(0, 1000);
     if (k >= 0 && m != null) {
       const st = S.stats.get(k) || { f: 0, h: 0, runs: [] }; st.f++;
-      const c = Math.round((shown - target) * 100), ms = (b - S.song.notes[k].t) * 60000 / bpm();
+      const c = Math.round((m - target) * 100), ms = (b - S.song.notes[k].t) * 60000 / bpm();
       if (Math.abs(c) <= 50) st.h++;
       // One run per pass through the note (loops repeat it): [ms since note start, cents off].
       let run = st.runs[st.runs.length - 1];
@@ -642,10 +730,39 @@ function resize() {
 const alpha = (hex, a) => { const h = hex.replace('#', ''); const n = parseInt(h.length === 3 ? h.replace(/./g, '$&$&') : h, 16);
   return `rgba(${n >> 16 & 255},${n >> 8 & 255},${n & 255},${a})`; };
 
+function drawPitchContour(X, top, bot, left, right) {
+  const points = S.song.pitchContour;
+  if (!points?.length) return;
+  const scale = S.song.tempo / 60, row = (bot - top - 18)/(S.hi - S.lo + 1);
+  const staff = S.view === 'staff' && !(S.song.sheet && !S.song.notes.length) ? staffGeom(top,bot) : null;
+  const pitchY = midi => {
+    if (!staff) return top + (S.hi - midi + 0.5)*row;
+    const low = Math.floor(midi), start = spell(low,S.key).step, end = spell(low+1,S.key).step;
+    return staff.Y(start + (end-start)*(midi-low));
+  };
+  let lo = 0, hi = points.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (points[mid].t * scale < left) lo = mid + 1; else hi = mid;
+  }
+  g2.beginPath();
+  let last = -Infinity;
+  for (let i = lo; i < points.length && points[i].t * scale <= right; i++) {
+    const {t,midi} = points[i];
+    const y = pitchY(midi + S.shift + octave());
+    if (t-last > 0.045 || y < top || y > bot) g2.moveTo(X(t*scale),clamp(y,top,bot));
+    else g2.lineTo(X(t*scale),y);
+    last = t;
+  }
+  g2.strokeStyle = alpha(colors.ink,0.75);
+  g2.lineWidth = 1.5;
+  g2.stroke();
+}
+
 function draw() {
-  const now = nowBeat();
   tick();
-  if (micStream) { if (M) measureFrame(); else micFrame(now); }
+  const now = nowBeat();
+  sampleMicrophone(now);
   g2.clearRect(0, 0, W, H);
   if ($('cameraView').hidden) { g2.fillStyle = colors.ground; g2.fillRect(0, 0, W, H); }
   if (!S.song) { requestAnimationFrame(draw); return; }
@@ -681,6 +798,12 @@ function draw() {
     for (const c of bar.chords) g2.fillText(chordName(c.name, S.shift, S.key), X(c.t) + 3, chordY);
   }
   if (S.view === 'staff' && !(S.song.sheet && !S.song.notes.length)) drawStaff(X, now, top, bot, gut); else drawRoll(X, now, top, bot, gut);
+  if (showVocalContour()) {
+    g2.save();
+    g2.beginPath(); g2.rect(gut,top,W-gut,bot-top); g2.clip();
+    drawPitchContour(X,top,bot,b0,b1);
+    g2.restore();
+  }
   if (enabled("live")) drawTrace(X, now, top, bot, b0);
 
   // playhead
@@ -889,35 +1012,58 @@ function drawTrace(X, now, top, bot, b0) {
 
 /* ---------------------------------------------------------------- karaoke */
 let renderedLine = -2;
-function lineIndexAt(now) {
-  const L = S.lines; let k = 0;
+function lineIndexAt(now, L = S.lines) {
+  let k = 0;
   for (let i = 0; i < L.length; i++) if (L[i].start - 1.0 <= now) k = i;   // show a line a beat early
   if (L[k] && now > L[k].end + 0.5 && k + 1 < L.length && L[k + 1].start - now < 4) k++;
   return k;
 }
-function lineHtml(li) {
-  const L = S.lines[li]; if (!L) return '';
-  return L.idx.filter(i => !S.song.notes[i].melisma).map(i => { const n = S.song.notes[i];
+function lineHtml(L, notes) {
+  if (!L) return '';
+  return L.idx.filter(i => !notes[i].melisma).map(i => { const n = notes[i];
     return `<span class="syl" data-i="${i}">${esc(n.lyric)}${n.hyphen ? '-' : ' '}</span>`; }).join('');
 }
 const esc = s => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 function drawKaraoke(now) {
-  if (!S.lines.length) {
+  const karaoke = S.karaokeLines;
+  if (!karaoke.length) {
     const lines = S.sheetLines;
     const i = lines.findLastIndex(line => line.start <= Math.max(0,now));
     if (i !== renderedLine) {
-      $('kcur').textContent = lines[i]?.text || '';
+      const line = lines[i];
+      $('kcur').textContent = line?.text || '';
+      if (line?.words?.length) {
+        $('kcur').replaceChildren(...line.words.map(word => {
+          const el = document.createElement('span');
+          el.className = 'syl';
+          el.textContent = word.text;
+          return el;
+        }));
+      }
       $('knext').textContent = lines[i+1]?.text || '';
       renderedLine = i;
     }
+    const words = lines[i]?.words;
+    if (words?.length) {
+      const t = now * 60 / S.song.tempo - S.lyricOffset;
+      const word = words.findLastIndex(w => w.t <= t);
+      for (const [j, el] of Array.from($('kcur').children).entries()) {
+        el.classList.toggle('now',j === word);
+        el.classList.toggle('done',j < word);
+      }
+    }
     return;
   }
-  const li = lineIndexAt(now);
-  if (li !== renderedLine) { $('kcur').innerHTML = lineHtml(li); $('knext').innerHTML = lineHtml(li + 1); renderedLine = li; }
+  const li = lineIndexAt(now, karaoke), notes = S.song.guideLyrics || S.song.notes;
+  if (li !== renderedLine) {
+    $('kcur').innerHTML = lineHtml(karaoke[li], notes);
+    $('knext').innerHTML = lineHtml(karaoke[li + 1], notes);
+    renderedLine = li;
+  }
   for (const el of $('kcur').children) {
-    const n = S.song.notes[+el.dataset.i];
+    const n = notes[+el.dataset.i];
     // a syllable stays lit through its melisma notes
-    let end = n.t + n.dur; for (let j = +el.dataset.i + 1; j < S.song.notes.length && S.song.notes[j].melisma; j++) end = S.song.notes[j].t + S.song.notes[j].dur;
+    let end = n.t + n.dur; for (let j = +el.dataset.i + 1; j < notes.length && notes[j].melisma; j++) end = notes[j].t + notes[j].dur;
     el.classList.toggle('now', now >= n.t && now < end);
     el.classList.toggle('done', now >= end);
   }
@@ -962,7 +1108,7 @@ async function showLibrary() {
       catch (e) { toast(`Couldn't fetch ${it.title}: ${e.message}`); }
     });
   } catch { /* no server list: fine */ }
-  if (demo) add(demo.title, 'built-in demo · public domain', () => { openSong(demo, 'demo'); closeLibrary(); });
+  if (demo && !saved.some(r => r.id === 'demo')) add(demo.title, 'built-in demo · public domain', () => { openSong(demo, 'demo'); closeLibrary(); });
   $('library').hidden = false;
 }
 const closeLibrary = () => { $('library').hidden = true; };
@@ -974,7 +1120,7 @@ async function refreshServerSongs() {
   catch { return; }                                // offline: keep the device copies
   const saved = await dbAll();
   for (const it of list) {
-    const rec = saved.find(s => s.id === slug(it.title)); if (!rec) continue;
+    const rec = saved.find(s => s.id === slug(it.title)); if (!rec || rec.song.attachedMelody) continue;
     try {
       const sr = await fetch('songs/' + encodeURIComponent(it.file), { cache: 'no-store' }); if (!sr.ok) continue;
       const song = await sr.json();
@@ -991,7 +1137,9 @@ async function keepSong(song) {
   try { await dbPut({ id, song, added: Date.now() }); toast(`${song.title} is saved on this device.`); }
   catch { toast(`${song.title} is open, but this browser won't store it. Load the file again next time.`); }
 }
+let openPrepareSong;
 async function loadFile(file) {
+  if (/\.(mp3|wav)$/i.test(file.name)) return openPrepareSong(file);
   if (importing) return toast('An import is already running.');
   importing=true;
   pause();
@@ -1016,7 +1164,9 @@ function bindRange(id, outId, get, set, fmt) {
 }
 function setup() {
   setupPractice();
+  setupMixer();
   setupImports();
+  openPrepareSong = setupPrepareSong();
   readColors();
   matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', readColors);
   new MutationObserver(readColors).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
@@ -1033,21 +1183,18 @@ function setup() {
     const L = S.lines[lineIndexAt(nowBeat())]; if (!L) return;
     loopLine(L, false);                // keep playing from where we are
   };
-  $('micBtn').onclick = async () => {
-    if (micStream) { micOff(); $('micBtn').setAttribute('aria-pressed', 'false'); return; }
-    if (await micOn()) $('micBtn').setAttribute('aria-pressed', 'true');
-  };
-  bindRange('tempo', 'tempoOut', () => S.tempoPct, v => { retime(); S.tempoPct = v; mediaRunning=false; if (T.playing) { T.anchorTime = ctx.currentTime; } store.set('tempo.' + S.songId, v); },
+  setupMicrophone();
+  bindRange('tempo', 'tempoOut', () => S.tempoPct, v => { retime(); S.tempoPct = v; mediaTempoChanged(); if (T.playing) { T.anchorTime = ctx.currentTime; } store.set('tempo.' + S.songId, v); },
     () => Math.round(bpm()) + ' bpm');
   $('tempo').addEventListener('input', () => { $('tempoOut').textContent = Math.round(bpm()) + ' bpm'; });
   const tr = $('transpose'); tr.value = S.shift;
-  tr.oninput = () => { S.shift = +tr.value; store.set('transpose', S.shift); if (S.song) { prepare(); retime(); } };
-  bindRange('guideVol', 'guideOut', () => S.guide, v => { S.guide = v; store.set('guide', v); setBusGains(); }, v => v ? v + '%' : 'off');
-  bindRange('chordVol', 'chordOut', () => S.chords, v => { S.chords = v; store.set('chords', v); setBusGains(); }, v => v ? v + '%' : 'off');
+  tr.oninput = () => { S.shift = +tr.value; store.set('transpose', S.shift); store.set('shift.' + S.songId, S.shift); if (S.song) { prepare(); retime(); } };
+  $('micSensitivity').value = store.get('micSensitivity', 50);
+  $('micSensitivity').oninput = e => store.set('micSensitivity', +e.target.value);
   bindRange('zoom', 'zoomOut', () => S.zoom, v => { S.zoom = v; store.set('zoom', v); }, v => v + '%');
   $('fitBtn').onclick = () => {
     if (!S.song) return;
-    $('octave').value = 0; S.shift = fitShift(); tr.value = S.shift; store.set('transpose', S.shift); prepare(); retime();
+    $('octave').value = 0; store.set('octave.' + S.songId, 0); S.shift = fitShift(); tr.value = S.shift; store.set('transpose', S.shift); store.set('shift.' + S.songId, S.shift); prepare(); retime();
   };
   const vs = $('voiceSel');
   vs.innerHTML = '<option value="">Custom</option>' + VOICES.map(([n]) => `<option>${n}</option>`).join('');
@@ -1103,7 +1250,13 @@ function setup() {
   addEventListener('dragover', e => { e.preventDefault(); $('drop').hidden = false; });
   addEventListener('dragleave', e => { if (!e.relatedTarget) $('drop').hidden = true; });
   addEventListener('drop', e => { e.preventDefault(); $('drop').hidden = true; const f = e.dataTransfer.files[0]; if (f) loadFile(f); });
-  document.addEventListener('visibilitychange', () => { if (document.hidden && T.playing) pause(); });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) return;
+    if (recordingActive()) { mediaTempoChanged(); return; }
+    if (T.playing) pause();
+    if (M) endMeasure();
+    micOff('pitch');
+  });
 
   requestAnimationFrame(draw);
 }
@@ -1111,6 +1264,7 @@ function setup() {
 async function boot() {
   setup();
   setupGuide();
+  setupMelodyEditor();
   setupRecording();
   try { const r = await fetch('demo.json'); if (r.ok) demo = await r.json(); } catch { /* offline first run */ }
   const last = store.get('lastSong', null), saved = await dbAll();

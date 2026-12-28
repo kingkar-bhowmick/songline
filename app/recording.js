@@ -1,11 +1,21 @@
 'use strict';
 
-let capture;
+let capture, recordingStarting = false;
+
+function recordingActive() { return recordingStarting || !!capture; }
+function stopPracticeRecording() {
+  if (capture?.recorder.state === 'recording' || capture?.recorder.state === 'paused') capture.recorder.stop();
+}
+
 const recordedDiagrams = new Map();
 
 function recordFrame() {
   if (capture?.recorder.state !== 'recording') return;
   const {canvas, pen} = capture, video = $('cameraView');
+  if (!canvas) return;
+  const now = performance.now();
+  if (now < capture.nextFrame - 1) return;
+  capture.nextFrame = Math.max(now, capture.nextFrame + 1000/30);
   const w = canvas.width, h = canvas.height;
   pen.fillStyle = colors.ground;
   pen.fillRect(0,0,w,h);
@@ -62,58 +72,97 @@ function recordFrame() {
   }
 }
 
-function setupRecording() {
-  $('recordBtn').onclick = async () => {
-    const button = $('recordBtn');
-    if (capture?.recorder.state === 'recording') { capture.recorder.stop(); return; }
-    const canvas = document.createElement('canvas');
-    if (!canvas.captureStream || !window.MediaRecorder) return toast('This browser cannot record the composed practice view.');
-    button.disabled = true;
-    let videoStream, audioTracks = [];
-    try {
-      if ($('cameraView').hidden) {
-        $('show-camera').checked = true;
-        await toggleCamera();
-        if ($('cameraView').hidden) return;
-      }
-      audioTracks = micStream ? micStream.getAudioTracks().map(track=>track.clone())
-        : (await navigator.mediaDevices.getUserMedia({audio:true})).getAudioTracks();
+function recordingOptions(audioOnly) {
+  const candidates = audioOnly ? ['audio/webm;codecs=opus','audio/mp4;codecs=mp4a.40.2','audio/mp4'] :
+    ['video/webm;codecs=vp8,opus','video/mp4;codecs=avc1,mp4a.40.2','video/mp4','video/webm'];
+  const mimeType = candidates.find(type => MediaRecorder.isTypeSupported?.(type));
+  return {audioBitsPerSecond:160000, ...(mimeType ? {mimeType} : {})};
+}
+
+function updateRecordingControls() {
+  for (const [id,label,kind] of [['recordBtn','Record','video'],['audioRecordBtn','Record audio-only test','audio']]) {
+    const button = $(id), ownsCapture = capture?.kind === kind;
+    button.textContent = ownsCapture ? 'Stop recording' : label;
+    button.setAttribute('aria-pressed',String(ownsCapture));
+    button.disabled = recordingStarting || (!!capture && !ownsCapture);
+  }
+  updateMicDiagnostics();
+}
+
+async function startPracticeRecording(audioOnly) {
+  if (capture) { stopPracticeRecording(); return; }
+  if (recordingStarting) return;
+  if (importing || separating || analyzingAudio) return toast('Wait for audio analysis to finish before recording.');
+  const canvas = audioOnly ? null : document.createElement('canvas');
+  if (!window.MediaRecorder || (canvas && !canvas.captureStream)) return toast('This browser does not support this recording mode.');
+  recordingStarting = true;
+  updateRecordingControls();
+  let videoStream, recorder, recordingCamera;
+  const finish = () => {
+    videoStream?.getTracks().forEach(track => track.stop());
+    if (recordingCamera && $('cameraView').srcObject === recordingCamera) stopCamera();
+    if (capture?.recorder === recorder) capture = null;
+    micOff('recording');
+    recordedDiagrams.clear();
+    updateRecordingControls();
+  };
+  try {
+    if (canvas && $('cameraView').hidden) {
+      $('show-camera').checked = true;
+      await toggleCamera();
+      if ($('cameraView').hidden) return;
+      recordingCamera = $('cameraView').srcObject;
+    }
+    if (!(await micOn('recording'))) { finish(); return; }
+    if (canvas) {
       canvas.width = 1280;
       canvas.height = 720;
       videoStream = canvas.captureStream(30);
-      const recorder = new MediaRecorder(new MediaStream([...videoStream.getVideoTracks(),...audioTracks]));
-      const chunks = [];
-      const finish = () => {
-        videoStream.getTracks().forEach(track=>track.stop());
-        audioTracks.forEach(track=>track.stop());
-        capture = null;
-        button.textContent = 'Record';
-        button.setAttribute('aria-pressed','false');
-        button.disabled = false;
-      };
-      recorder.ondataavailable = event => { if (event.data.size) chunks.push(event.data); };
-      recorder.onerror = () => { finish(); toast('Recording ended because of a browser error.'); };
-      recorder.onstop = () => {
-        finish();
-        if (!chunks.length) return toast('No video was captured.');
-        const type = recorder.mimeType || chunks[0].type;
-        const url = URL.createObjectURL(new Blob(chunks,{type}));
-        const link = document.createElement('a');
-        link.href = url;
-        link.download = 'songline-practice.'+(type.includes('mp4') ? 'mp4' : 'webm');
-        link.click();
-        setTimeout(()=>URL.revokeObjectURL(url),60000);
-        toast('Recording sent to browser downloads.');
-      };
-      recorder.start(1000);
-      capture = {canvas,pen:canvas.getContext('2d'),recorder};
-      recordFrame();
-      button.textContent = 'Stop recording';
-      button.setAttribute('aria-pressed','true');
-    } catch {
-      videoStream?.getTracks().forEach(track=>track.stop());
-      audioTracks.forEach(track=>track.stop());
-      toast('Could not start recording. Check camera and microphone permissions.');
-    } finally { button.disabled = false; }
-  };
+    }
+    // The recorder and analyser consume the same microphone track.
+    // The analyser has no connection to the recorded stream or speakers.
+    const stream = audioOnly ? micStream : new MediaStream([...videoStream.getVideoTracks(), micTrack()]);
+    try {
+      recorder = new MediaRecorder(stream, recordingOptions(audioOnly));
+    } catch (error) {
+      if (error.name !== 'NotSupportedError') throw error;
+      recorder = new MediaRecorder(stream, {audioBitsPerSecond:160000});
+    }
+    const chunks = [];
+    let failed = false;
+    recorder.ondataavailable = event => { if (event.data.size) chunks.push(event.data); };
+    recorder.onerror = () => {
+      failed = true;
+      finish();
+      toast('Recording ended because of a browser error.');
+    };
+    recorder.onstop = () => {
+      if (failed) return;
+      finish();
+      if (!chunks.length) return toast('The recorder returned no data.');
+      const type = recorder.mimeType || chunks[0].type;
+      const extension = type.includes('mp4') ? (audioOnly ? 'm4a' : 'mp4') : type.includes('ogg') ? 'ogg' : 'webm';
+      const url = URL.createObjectURL(new Blob(chunks,{type}));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = (audioOnly ? 'songline-mic-test.' : 'songline-practice.') + extension;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url),60000);
+      toast('Recording sent to browser downloads.');
+    };
+    recorder.start(1000);
+    capture = {kind:audioOnly ? 'audio' : 'video',canvas,pen:canvas?.getContext('2d'),recorder,nextFrame:performance.now()};
+    recordFrame();
+  } catch (error) {
+    finish();
+    toast('Could not start recording (' + error.message + ').');
+  } finally {
+    recordingStarting = false;
+    updateRecordingControls();
+  }
+}
+
+function setupRecording() {
+  $('recordBtn').onclick = () => startPracticeRecording(false);
+  $('audioRecordBtn').onclick = () => startPracticeRecording(true);
 }
